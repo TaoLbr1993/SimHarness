@@ -396,6 +396,35 @@ def test_external_steps_wait_for_actions_release_speed_and_reject_stale_frames()
     asyncio.run(exercise())
 
 
+def test_cancel_after_capacity_conflict_does_not_start_or_evict_another_experiment() -> None:
+    async def exercise() -> None:
+        registry = ExperimentRegistry(maximum_running=1)
+        running = Harness(registry=registry)
+        pending = Harness(registry=registry)
+        await running.ready_and_started()
+        await pending.manager.prepare(pending.experiment_id)
+        with pytest.raises(TrafficVerseError, match="maximum concurrently"):
+            await pending.manager.start()
+        await pending.manager.stop()
+        await pending.manager.stop()
+        assert pending.repository.transitions == [
+            ExperimentStatus.PREPARING,
+            ExperimentStatus.READY,
+            ExperimentStatus.STOPPING,
+            ExperimentStatus.COMPLETED,
+        ]
+        assert pending.traffic.closed and pending.carla.closed
+        assert not pending.publisher.frames
+        with pytest.raises(TrafficVerseError, match="not registered"):
+            await registry.get(pending.experiment_id)
+        assert await running.manager.get_status() is ExperimentStatus.RUNNING
+        with pytest.raises(TrafficVerseError, match="maximum concurrently"):
+            await registry.acquire_running(pending.experiment_id)
+        await running.manager.stop()
+
+    asyncio.run(exercise())
+
+
 def test_complete_lifecycle_tick_order_pause_and_speed() -> None:
     async def exercise() -> None:
         harness = Harness()

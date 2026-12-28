@@ -3,7 +3,7 @@ from uuid import UUID
 import pytest
 from PySide6.QtWidgets import QApplication
 from ui.api_client import RestApiClient
-from ui.models.agent_session import AgentSessionView
+from ui.models.agent_session import AgentSessionConfig, AgentSessionView
 from ui.viewmodels.agent_connection import AgentConnectionViewModel
 from ui.views.agent_connection_page import AgentConnectionPage
 
@@ -64,7 +64,7 @@ def test_session_state_locks_configuration_but_not_pause() -> None:
 def test_stale_experiment_response_cannot_change_current_page() -> None:
     app = QApplication.instance() or QApplication([])
     model = AgentConnectionViewModel(RestApiClient("http://localhost:8000"))
-    views = []
+    views: list[AgentSessionView | None] = []
     model.view_changed.connect(views.append)
     model.bind_experiment(str(UUID(int=1)))
     model.bind_experiment(str(UUID(int=2)))
@@ -81,8 +81,81 @@ def test_actions_remain_visible_when_configuration_needs_scrolling() -> None:
     page.resize(980, 650)
     page.show()
     app.processEvents()
-    for button in (page.check_button, page.start_button, page.stop_button):
+    for button in (page.save_button, page.check_button, page.start_button, page.stop_button):
         position = button.mapTo(page, button.rect().bottomRight())
         assert page.rect().contains(position)
         assert button.isVisible()
     page.close()
+
+
+def test_workspace_restores_groups_and_can_save_before_experiment() -> None:
+    app = QApplication.instance() or QApplication([])
+    page = AgentConnectionPage()
+    config = AgentSessionConfig.model_validate(
+        {
+            "observation_radius_m": 120000,
+            "step_delay_s": 0.0125,
+            "max_parallel_groups": 2,
+            "bindings": [
+                {
+                    "name": name,
+                    "kind": "local",
+                    "vehicle_ids": [name],
+                    "model": {
+                        "base_url": "http://localhost:8002/v1",
+                        "model_id": name,
+                        "timeout_s": 0.125,
+                    },
+                    **schedule,
+                }
+                for name, schedule in (
+                    ("fast", {}),
+                    ("slow", {"observation_radius_m": 60.125, "decision_interval_ms": 1000}),
+                )
+            ],
+        }
+    )
+    commands = []
+    page.command_requested.connect(lambda action, value: commands.append((action, value)))
+    page.set_workspace_state(True, False)
+    page.set_configuration(config)
+    page.save_button.click()
+    assert commands == [("save", config)]
+    assert not page.start_button.isEnabled()
+    page.set_configuration(None)
+    assert page.parallel_groups.value() == 1 and page.radius.value() == 100
+    assert len(page.groups()) == 1 and page.groups()[0].decision_interval.value() == 0
+    page.close()
+    assert app
+
+
+def test_workspace_switch_and_running_session_win_over_late_responses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    rest = RestApiClient("http://localhost:8000")
+    requests = []
+    monkeypatch.setattr(rest, "workspace_agent_config", lambda *args: requests.append(args))
+    vm = AgentConnectionViewModel(rest)
+    loaded: list[AgentSessionConfig | None] = []
+    vm.config_loaded.connect(loaded.append)
+    vm.bind_workspace(UUID(int=1))
+    vm.bind_workspace(UUID(int=2))
+    vm.bind_workspace(UUID(int=1))
+    config = {
+        "bindings": [{"name": "current", "model": {"base_url": "http://test", "model_id": "test"}}]
+    }
+    rest.request_succeeded.emit(requests[0][1], config)
+    assert loaded == [None, None, None]
+    experiment_id = UUID(int=3)
+    vm.bind_experiment(str(experiment_id))
+    view = AgentSessionView(
+        experiment_id=experiment_id, experiment_status="RUNNING", external_stepping=True
+    )
+    op = f"agent-session:view:{experiment_id}"
+    rest.request_succeeded.emit(op, view.model_dump())
+    rest.request_succeeded.emit(op, {**view.model_dump(), "config": config, "status": "running"})
+    rest.request_succeeded.emit(requests[2][1], {**config, "max_parallel_groups": 2})
+    assert loaded == [None, None, None, AgentSessionConfig.model_validate(config)]
+    vm.deleteLater()
+    assert app

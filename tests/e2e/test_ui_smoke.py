@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QObject, QPoint, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -12,15 +13,30 @@ from PySide6.QtWidgets import (
     QPushButton,
     QStackedWidget,
     QTreeWidget,
+    QWidget,
 )
+from ui.localization import language, set_language
 from ui.viewmodels import RunViewModel
 from ui.views import MainWindow
 from ui.widgets import MapLibreDeckMapWidget
 
 
 class _Rest(QObject):
+    # Auxiliary clients are constructed from this URL even in the offline shell.
+    # Port zero cannot target a running backend.
+    base_url = "http://127.0.0.1:0"
     request_succeeded = Signal(str, object)
     request_failed = Signal(str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requested_maps: list[str] = []
+
+    def get_map_network(self, map_id: str) -> None:
+        self.requested_maps.append(map_id)
+
+    def get_asset_map_network(self, map_id: str) -> None:
+        del map_id
 
     def get_workspace_overview(self, workspace_id: UUID) -> None:
         del workspace_id
@@ -169,6 +185,23 @@ class _Realtime(QObject):
         return
 
 
+def _close(window: MainWindow) -> None:
+    window.close()
+    window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _assert_unclipped(widget: QWidget) -> None:
+    # WebEngine paints through a child, so its parent's visibleRegion can be empty.
+    # Compare against every clipping boundary, including the scroll area viewport.
+    assert widget.isVisible()
+    parent = widget.parentWidget()
+    while parent is not None:
+        position = widget.mapTo(parent, QPoint())
+        assert parent.rect().contains(widget.rect().translated(position)), parent.objectName()
+        parent = parent.parentWidget()
+
+
 @pytest.mark.e2e
 def test_success_notice_auto_hides() -> None:
     app = QApplication.instance() or QApplication([])
@@ -186,7 +219,7 @@ def test_success_notice_auto_hides() -> None:
     assert not window.notice.isHidden()
     window._notice_timer.timeout.emit()
     assert window.notice.isHidden()
-    window.close()
+    _close(window)
 
 
 @pytest.mark.e2e
@@ -217,15 +250,114 @@ def test_navigation_rail_scales_with_window_and_fills_its_stack() -> None:
         initial_stack_width / 1600,
         abs=0.01,
     )
-    window.close()
+    _close(window)
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("locale", ["zh", "en"])
+def test_traffic_workspace_and_lab_keep_shell_language_across_trafficforge(
+    locale: Literal["zh", "en"],
+) -> None:
+    app = QApplication.instance() or QApplication([])
+    assert isinstance(app, QCoreApplication)
+    previous = language()
+    set_language(locale)
+    vm = RunViewModel(
+        _Rest(),  # type: ignore[arg-type]
+        _Realtime(),  # type: ignore[arg-type]
+        UUID(int=42),
+    )
+    window = MainWindow(vm, load_web_map=False, traffic_mode=True, scene_language=locale)
+    try:
+        window.show()
+        vm.handle_rest_success(
+            "workspaces.list",
+            [
+                {
+                    "workspace_id": str(UUID(int=index)),
+                    "name": name,
+                    "description": "工作区",
+                    "created_at": "2026-07-31T00:00:00Z",
+                    "updated_at": "2026-07-31T00:00:00Z",
+                }
+                for index, name in enumerate(("地图", "仿真配置"), start=1)
+            ],
+        )
+        enter = window.workspace_page.enter_button
+        assert enter.text() == ("进入工作区  →" if locale == "zh" else "Enter Workspace →")
+        sizes = ((1180, 720), (1366, 768), (1600, 960))
+        workspace = window.workspace_page
+        for width, height in sizes:
+            window.resize(width, height)
+            app.processEvents()
+            app.processEvents()
+            assert workspace.preview_map.geometry().bottom() < workspace.preview_status.y()
+            _assert_unclipped(workspace.preview_map)
+            _assert_unclipped(workspace.preview_status)
+            assert enter.width() >= enter.sizeHint().width()
+        enter.click()
+        app.processEvents()
+        assert window.navigation.workspace_name.text() == "地图"
+        nav = window.navigation._buttons
+        assert not nav["traffic_scenes"].isVisible()
+        assert nav["lab"].isVisible()
+        nav["generate"].click()
+        assert window.page_stack.currentWidget() is window.generation_page
+        assert window.windowTitle() == "SimHarness · TrafficForge"
+        studio = window.generation_page
+        assert studio.language_combo.currentData() == locale
+        studio.description.setText("地图 / Eastbound")
+        other = "en" if locale == "zh" else "zh"
+        studio.language_combo.setCurrentIndex(studio.language_combo.findData(other))
+        assert studio.description.accessibleName() == (
+            "场景需求" if other == "zh" else "Scene requirements"
+        )
+        assert studio.description.text() == "地图 / Eastbound"
+        assert language() == locale
+        assert nav["scene"].text() == ("仿真配置" if locale == "zh" else "Simulation Setup")
+        assert nav["lab"].text() == ("策略实验室" if locale == "zh" else "Strategy Lab")
+        nav["scene"].click()
+        assert window.page_stack.currentWidget() is window.scene_page
+        assert window.scene_page.active_experiments_button.text() == (
+            "活动实验" if locale == "zh" else "Active experiments"
+        )
+        scene = window.scene_page
+        for width, height in reversed(sizes):
+            window.resize(width, height)
+            app.processEvents()
+            app.processEvents()
+            for control in (
+                scene.map_widget,
+                scene.scene_name,
+                scene.duration_time,
+                scene.save_configuration_button,
+                scene.active_experiments_button,
+                scene.create_button,
+            ):
+                _assert_unclipped(control)
+        window.navigation.workspace_back.click()
+        assert window.page_stack.currentWidget() is window.workspace_page
+        vm.select_workspace(str(UUID(int=2)))
+        enter.click()
+        assert window.navigation.workspace_name.text() == "仿真配置"
+        nav["lab"].click()
+        assert window.page_stack.currentWidget() is window.lab_page
+        assert language() == locale
+        assert window.windowTitle() == (
+            "SimHarness · 普通交通仿真" if locale == "zh" else "SimHarness · Traffic Simulation"
+        )
+    finally:
+        _close(window)
+        set_language(previous)
 
 
 @pytest.mark.e2e
 def test_workspace_region_preview_receives_the_selected_map_network() -> None:
     app = QApplication.instance() or QApplication([])
     assert isinstance(app, QCoreApplication)
+    rest = _Rest()
     viewmodel = RunViewModel(
-        _Rest(),  # type: ignore[arg-type]
+        rest,  # type: ignore[arg-type]
         _Realtime(),  # type: ignore[arg-type]
         UUID("00000000-0000-0000-0000-000000000042"),
     )
@@ -241,9 +373,30 @@ def test_workspace_region_preview_receives_the_selected_map_network() -> None:
         ],
     }
 
+    viewmodel.handle_rest_success(
+        "maps.list",
+        [
+            {
+                "map_id": map_id,
+                "kind": "sumo",
+                "validated": True,
+                "manifest_available": False,
+                "network_schema_version": "traffic-network/1.0",
+            }
+            for map_id in ("first", "image2road")
+        ],
+    )
+    window.scene_page.map_combo.setCurrentIndex(window.scene_page.map_combo.findData("image2road"))
+    assert rest.requested_maps[-1] == "image2road"
     viewmodel.handle_rest_success("map.network:image2road", network)
+    # A previous map request may finish later than the selected scene.
+    viewmodel.handle_rest_success(
+        "map.network:first", {"type": "FeatureCollection", "features": []}
+    )
 
     assert window.workspace_page.preview_map._pending["setNetwork"] == network
+    assert window.scene_page.map_widget._pending["setNetwork"] == network
+    assert window.live_page.map_widget._pending["setNetwork"] == network
     assert window.workspace_page.preview_status.text() == "已加载标准路网预览"
     window._apply_theme("dark")
     map_widgets = (
@@ -254,7 +407,7 @@ def test_workspace_region_preview_receives_the_selected_map_network() -> None:
         window.traffic_scenes_page.map_widget,
     )
     assert all(widget._pending["setTheme"] == "dark" for widget in map_widgets)
-    window.close()
+    _close(window)
 
 
 @pytest.mark.e2e
@@ -274,7 +427,22 @@ def test_core_run_window_constructs_and_closes_without_backend_or_carla() -> Non
 
     page_stack = window.findChild(QStackedWidget, "pageStack")
     assert page_stack is not None
-    assert page_stack.count() == 10
+    expected_pages = {
+        window.workspace_page,
+        window.project_detail_page,
+        window.live_page,
+        window.scene_page,
+        window.generation_page,
+        window.experiments_page,
+        window.replay_page,
+        window.traffic_scenes_page,
+        window.maps_page,
+        window.agents_page,
+        window.agent_connection_page,
+        window.lab_page,
+        window.settings_page,
+    }
+    assert expected_pages <= {page_stack.widget(index) for index in range(page_stack.count())}
     assert page_stack.currentWidget().objectName() == "workspaceOverviewPage"
     assert window.findChild(MapLibreDeckMapWidget) is not None
     assert not hasattr(window.live_page, "carla_window")
@@ -355,14 +523,16 @@ def test_core_run_window_constructs_and_closes_without_backend_or_carla() -> Non
     theme_combo.setCurrentIndex(theme_combo.findData("dark"))
     assert window.property("theme") == "dark"
 
-    expected_pages = {
+    direct_navigation = {
+        "generate": "sceneGenerationPage",
         "scene": "sceneConfigurationPage",
-        "traffic_scenes": "trafficScenePage",
+        "agent_connection": "agentConnectionPage",
+        "lab": "strategyLabPage",
         "maps": "mapAssetPage",
         "agents": "agentAssetPage",
         "settings": "systemSettingsPage",
     }
-    for navigation_key, page_name in expected_pages.items():
+    for navigation_key, page_name in direct_navigation.items():
         button = window.findChild(QPushButton, f"nav_{navigation_key}")
         assert button is not None
         assert not button.icon().isNull()
@@ -370,6 +540,18 @@ def test_core_run_window_constructs_and_closes_without_backend_or_carla() -> Non
         assert button.iconSize().height() == 18
         button.click()
         assert page_stack.currentWidget().objectName() == page_name
+
+    scenarios = window.findChild(QPushButton, "nav_traffic_scenes")
+    preset = window.findChild(QPushButton, "nav_traffic_scene_0")
+    assert scenarios is not None and not scenarios.icon().isNull()
+    assert preset is not None
+    previous_page = page_stack.currentWidget()
+    scenarios.click()
+    assert page_stack.currentWidget() is previous_page
+    assert preset.isVisible()
+    preset.click()
+    assert page_stack.currentWidget().objectName() == "trafficScenePage"
+    assert window.traffic_scenes_page.selected_scenario.scenario_id == preset.property("scenarioId")
 
     history_button = window.findChild(QPushButton, "nav_experiments")
     history_children = window.findChild(QPushButton, "nav_history_0")
@@ -406,4 +588,4 @@ def test_core_run_window_constructs_and_closes_without_backend_or_carla() -> Non
     assert "2D 预览" not in asset_button_texts
     assert "3D 预览" not in asset_button_texts
     assert len(window.maps_page.findChildren(MapLibreDeckMapWidget)) == 1
-    window.close()
+    _close(window)

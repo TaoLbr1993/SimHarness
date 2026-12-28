@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from trafficverse.agent_harness.__main__ import load_agent
 from trafficverse.agent_harness.client import HttpSimulationClient
-from trafficverse.agent_harness.config import Binding, HarnessConfig
+from trafficverse.agent_harness.config import Binding, HarnessConfig, ParallelGroupLimit
 from trafficverse.agent_harness.manager import AgentManager
 from trafficverse.api.models import ExternalLocalStepRequest
 from trafficverse.bootstrap import build_core_api
@@ -45,6 +45,7 @@ class HeadlessConfig(BaseModel):
     step_delay_s: float = Field(default=0, ge=0, allow_inf_nan=False)
     request_timeout_s: float = Field(default=30, gt=0, allow_inf_nan=False)
     observation_radius_m: float = Field(default=100, gt=0, allow_inf_nan=False)
+    max_parallel_groups: ParallelGroupLimit = 1
     skills_directory: Path | None = None
     bindings: tuple[Binding, ...] = ()
 
@@ -90,11 +91,13 @@ def _sumo_path() -> Iterator[None]:
 
 
 @contextmanager
-def _local_api(repository_root: Path) -> Iterator[str]:
+def local_simulation_api(repository_root: Path) -> Iterator[str]:
+    """Run a loopback-only server for the lifetime of a headless run or lab window."""
     app = build_core_api(
         repository_root / "configs/scenarios/core-run-town04.yaml",
         repository_root=repository_root,
         carla_mode=RequirementMode.DISABLED,
+        ephemeral_workspaces=True,
     )
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -160,7 +163,7 @@ def run_headless(
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     logger.info("Headless run output: %s", run_dir)
     with ExitStack() as stack:
-        api_url = stack.enter_context(_local_api(repository_root))
+        api_url = stack.enter_context(local_simulation_api(repository_root))
         client = RecordingClient(api_url, config.request_timeout_s, steps_path)
         maps = client._request("/maps?include_engine_metadata=true")
         if not isinstance(maps, list) or not any(
@@ -211,6 +214,7 @@ def run_headless(
             step_delay_s=config.step_delay_s,
             request_timeout_s=config.request_timeout_s,
             observation_radius_m=config.observation_radius_m,
+            max_parallel_groups=config.max_parallel_groups,
             skills_directory=config.skills_directory,
             bindings=config.bindings,
         )

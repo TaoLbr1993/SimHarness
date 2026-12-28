@@ -5,6 +5,7 @@ max_steps: 100  # Includes the first empty step used to obtain observations.
 step_delay_s: 0
 request_timeout_s: 30
 observation_radius_m: 100
+max_parallel_groups: 1  # Raise to 2 to run two due groups concurrently on the same frame.
 
 # Empty bindings let SUMO control every vehicle; no model is called.
 bindings: []
@@ -13,6 +14,8 @@ bindings: []
 #   - name: api_driver
 #     wrapper: trafficverse.agent_harness.models.api:ApiModel
 #     vehicle_ids: [car_001]  # Use a vehicle ID that occurs in the scenario.
+#     observation_radius_m: 60  # Inherits the session radius when omitted.
+#     decision_interval_ms: 1000  # One decision per simulated second. Zero means every frame.
 #     model:
 #       base_url: https://example.com/v1
 #       model_id: your-model

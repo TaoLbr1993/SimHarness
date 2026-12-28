@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -16,14 +19,17 @@ from trafficverse.api.models import GeneratedScenarioSummary, MapImportJob, MapS
 from trafficverse.config.loader import load_map_manifest, validate_map_manifest
 from trafficverse.config.models import MapManifest
 from trafficverse.domain.enums import ErrorCode
-from trafficverse.domain.errors import TrafficVerseError
-from trafficverse.maps.compiler import OpenDriveMapCompiler
+from trafficverse.domain.errors import ConfigurationError, TrafficVerseError
+from trafficverse.maps.compiler import SUMO_NOT_GENERATED, SUMO_NOT_RUN, OpenDriveMapCompiler
 from trafficverse.maps.errors import MapCompileError, SumoPackageError
 from trafficverse.maps.highway import HighwayScenario, load_highway_scenario
 from trafficverse.maps.sumo_display import sumo_display_geojson
 from trafficverse.maps.sumo_package import SumoScenarioPackage, load_sumo_package
+from trafficverse.maps.validation import validate_compiled_bundle
 
 _SUMO_DISPLAY_SCHEMA = "sumo-net/display-1.0"
+_PREVIEW_ONLY = "OpenDRIVE preview only. SUMO assets have not been generated."
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +50,35 @@ def _validate_manifest(path: Path) -> MapManifest:
         expected_carla_version=manifest.carla_version,
         expected_network_schema_version=manifest.network_schema_version,
     )
+
+
+def _is_preview(manifest: MapManifest) -> bool:
+    return (
+        manifest.sumo_version == SUMO_NOT_GENERATED
+        or manifest.sumo_generation_command == SUMO_NOT_RUN
+    )
+
+
+def _compile_preview(job_root: Path, map_id: str, payload: bytes) -> _MapEntry:
+    """Keep staging I/O, compilation and cross-file validation off the API loop."""
+    source = job_root / "staging" / "source.xodr"
+    output = job_root / "staging" / "compiled"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(payload)
+    result = OpenDriveMapCompiler().compile(
+        source,
+        output,
+        map_id=map_id,
+        source_repository="local-upload",
+        source_ref=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+    )
+    manifest = _validate_manifest(result.manifest_path)
+    network = validate_compiled_bundle(output)
+    if manifest.map_id != map_id or network.map_id != map_id:
+        raise MapCompileError("compiled map identifiers do not match the import job")
+    published = job_root / "published"
+    output.rename(published)
+    return _MapEntry(directory=published, manifest=manifest)
 
 
 class MapCatalog:
@@ -67,7 +102,7 @@ class MapCatalog:
         self._registered_directories: set[Path] = set()
         self._entries: dict[str, _MapEntry] = {}
         self._jobs: dict[UUID, MapImportJob] = {}
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks: dict[UUID, asyncio.Task[None]] = {}
         for directory in built_in_directories:
             self._register_directory(directory, package_root=package_root or directory)
             self._registered_directories.add(directory.resolve())
@@ -102,7 +137,7 @@ class MapCatalog:
                     MapSummary(
                         map_id=map_id,
                         kind="core_run",
-                        display_name=manifest.carla_map,
+                        display_name=_PREVIEW_ONLY if _is_preview(manifest) else manifest.carla_map,
                         carla_map=manifest.carla_map,
                         carla_version=manifest.carla_version,
                         validated=manifest.validated,
@@ -175,6 +210,8 @@ class MapCatalog:
 
     def sumo_package(self, map_id: str) -> SumoScenarioPackage | None:
         entry = self._require_entry(map_id)
+        if entry.manifest is not None and _is_preview(entry.manifest):
+            raise TrafficVerseError(ErrorCode.MAP_ASSET_INVALID, _PREVIEW_ONLY)
         if entry.errors:
             raise TrafficVerseError(
                 ErrorCode.MAP_ASSET_INVALID,
@@ -220,8 +257,8 @@ class MapCatalog:
         job = MapImportJob(job_id=job_id, status="PENDING")
         self._jobs[job_id] = job
         task = asyncio.create_task(self._compile(job_id, payload))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._tasks[job_id] = task
+        task.add_done_callback(partial(self._finish_import, job_id))
         return job
 
     def import_job(self, job_id: UUID) -> MapImportJob:
@@ -234,44 +271,50 @@ class MapCatalog:
         return job
 
     async def wait_for_job(self, job_id: UUID) -> MapImportJob:
-        while self.import_job(job_id).status in {"PENDING", "RUNNING"}:
-            await asyncio.sleep(0)
+        task = self._tasks.get(job_id)
+        if task is not None:
+            # A caller timing out must not cancel an import shared by other callers.
+            await asyncio.wait((task,))
         return self.import_job(job_id)
 
     async def close(self) -> None:
         if self._tasks:
-            await asyncio.gather(*self._tasks, return_exceptions=True)
+            await asyncio.gather(*self._tasks.values(), return_exceptions=True)
 
     async def _compile(self, job_id: UUID, payload: bytes) -> None:
         self._jobs[job_id] = self._jobs[job_id].model_copy(update={"status": "RUNNING"})
         map_id = f"imported-{job_id}"
-        job_root = self._artifact_root / str(job_id)
-        source = job_root / "staging" / "source.xodr"
-        output = job_root / "published"
+        entry = await asyncio.to_thread(
+            _compile_preview, self._artifact_root / str(job_id), map_id, payload
+        )
+        self._register_entry(map_id, entry)
+        self._jobs[job_id] = MapImportJob(job_id=job_id, status="SUCCEEDED", map_id=map_id)
+
+    def _finish_import(self, job_id: UUID, task: asyncio.Task[None]) -> None:
+        """Consume every outcome, including cancellation before the coroutine starts."""
+        self._tasks.pop(job_id, None)
         try:
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_bytes(payload)
-            compiler = OpenDriveMapCompiler()
-            await asyncio.to_thread(
-                compiler.compile,
-                source,
-                output,
-                map_id=map_id,
+            task.result()
+            return
+        except asyncio.CancelledError:
+            code, reason = ErrorCode.COMPONENT_UNAVAILABLE, "map import was cancelled"
+        except ConfigurationError:
+            code, reason = ErrorCode.MAP_ASSET_INVALID, "compiled map manifest validation failed"
+        except (ValueError, yaml.YAMLError) as error:
+            code, reason = ErrorCode.MAP_ASSET_INVALID, str(error)
+        except Exception:
+            _LOGGER.exception(
+                "map.import_failed",
+                extra={
+                    "component": "map_catalog",
+                    "event": "map.import_failed",
+                    "job_id": str(job_id),
+                },
             )
-            _validate_manifest(output / "manifest.yaml")
-            manifest = _validate_manifest(output / "manifest.yaml")
-            self._entries[map_id] = _MapEntry(directory=output, manifest=manifest)
-            self._jobs[job_id] = self._jobs[job_id].model_copy(
-                update={"status": "SUCCEEDED", "map_id": map_id}
-            )
-        except (MapCompileError, OSError, ValueError, yaml.YAMLError) as error:
-            self._jobs[job_id] = self._jobs[job_id].model_copy(
-                update={
-                    "status": "FAILED",
-                    "error_code": ErrorCode.MAP_ASSET_INVALID.value,
-                    "errors": (str(error),),
-                }
-            )
+            code, reason = ErrorCode.COMPONENT_UNAVAILABLE, "map import worker failed"
+        self._jobs[job_id] = MapImportJob(
+            job_id=job_id, status="FAILED", error_code=code.value, errors=(reason,)
+        )
 
     def _register_directory(self, directory: Path, *, package_root: Path) -> None:
         highway_path = directory / "highway.yaml"

@@ -27,6 +27,7 @@ from trafficverse.domain.models import (
     Vector3,
     VehicleState,
 )
+from trafficverse.domain.models.vehicle import VehicleRoadContext
 
 
 class HighwayTrafficEngineAdapter:
@@ -227,6 +228,9 @@ class HighwayTrafficEngineAdapter:
                 simulation_time_ms=actual,
                 sequence=self._sequence,
                 vehicles=vehicles,
+                vehicle_road_context={
+                    k: self._road_context(k, v) for k, v in self._vehicles.items()
+                },
                 collision_vehicle_ids=tuple(sorted(self._collisions)),
                 episode_ended=self._ended,
                 traffic_lights=lights,
@@ -273,6 +277,32 @@ class HighwayTrafficEngineAdapter:
             controller_id="external" if external else "highway-idm",
             action=action,
             risk_score=1.0 if vehicle.crashed else 0.0,
+        )
+
+    def _road_context(self, identifier: str, vehicle: Any) -> VehicleRoadContext:
+        start, end, index = vehicle.lane_index
+        network = vehicle.road.network
+        lane = network.get_lane(vehicle.lane_index)
+        lane_count = len(network.graph[start][end])
+        if self._config is not None and self._config.shared_scene is not None:
+            road_id = self._env.lane_edge_ids.get(self._lane_id(vehicle.lane_index))
+            if road_id is None or road_id.startswith(":"):
+                lane_count = 0  # Parallel turn connectors are not lane-change neighbors.
+            route = tuple(self._env.specs[identifier].edges)
+        else:
+            road_id = f"highway:{start}:{end}"
+            route = tuple(f"highway:{a}:{b}" for a, b, _ in vehicle.route or ())
+        return VehicleRoadContext(
+            road_id=road_id,
+            lane_center_position_m=float(lane.local_coordinates(vehicle.position)[0]),
+            vehicle_length_m=float(vehicle.LENGTH),
+            lane_speed_limit_mps=lane.speed_limit,
+            left_lane_id=self._lane_id((start, end, index - 1)) if 0 < index < lane_count else None,
+            right_lane_id=self._lane_id((start, end, index + 1))
+            if index + 1 < lane_count
+            else None,
+            route_edge_ids=route or None,
+            destination_edge_id=route[-1] if route else None,
         )
 
     def _lane_id(self, index: Any) -> str:

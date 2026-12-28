@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="4.8" width="1.8" minGap="2" tau="1.05"
+           accel="2.6" decel="4.5" maxSpeed="19.44" speedFactor="1" speedDev="0" sigma="0"
+           lcSpeedGain="0" lcKeepRight="0" lcCooperative="0" />
+    <route id="through" edges="main outlet" />
+    <route id="on_ramp" edges="entry outlet" />
+    <!-- The first ramp vehicle approaches the gap between lead and ego. -->
+    <vehicle id="lead" type="car" route="through" depart="0" departLane="0" departPos="162" departSpeed="16.67" />
+    <vehicle id="ego" type="car" route="through" depart="0" departLane="0" departPos="68" departSpeed="16.67" />
+    <vehicle id="trail" type="car" route="through" depart="0" departLane="0" departPos="30" departSpeed="16.67" />
+    <vehicle id="swift" type="car" route="through" depart="0" departLane="1" departPos="190" departSpeed="19.44" />
+    <vehicle id="courier" type="car" route="through" depart="0" departLane="1" departPos="12" departSpeed="19.44" />
+    <vehicle id="ramp" type="car" route="on_ramp" depart="0" departLane="0" departPos="126" departSpeed="13.89" />
+    <vehicle id="ramp_tail" type="car" route="on_ramp" depart="0" departLane="0" departPos="50" departSpeed="13.89" />
+</routes>

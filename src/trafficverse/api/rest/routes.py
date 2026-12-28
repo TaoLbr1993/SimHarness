@@ -8,9 +8,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, File, Query, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 
+from trafficverse.agent_harness.session_models import SessionConfig
 from trafficverse.api.command_bus import ExperimentCommandBus
 from trafficverse.api.dependencies import ApiDependencies
 from trafficverse.api.models import (
+    ActiveExperimentView,
     AgentApiCreateRequest,
     AgentApiView,
     CommandOutcome,
@@ -151,6 +153,18 @@ def build_router(dependencies: ApiDependencies) -> APIRouter:
     )
     async def workspace_overview(workspace_id: UUID) -> WorkspaceOverview:
         return await dependencies.workspaces.overview(workspace_id)
+
+    @router.get("/workspaces/{workspace_id}/agent-config", response_model=SessionConfig | None)
+    async def get_agent_config(workspace_id: UUID) -> SessionConfig | None:
+        saved = await dependencies.workspaces.get_agent_config(workspace_id)
+        return SessionConfig.model_validate(saved) if saved is not None else None
+
+    @router.put("/workspaces/{workspace_id}/agent-config", response_model=SessionConfig)
+    async def save_agent_config(workspace_id: UUID, config: SessionConfig) -> SessionConfig:
+        await dependencies.workspaces.save_agent_config(
+            workspace_id, config.model_dump(mode="json")
+        )
+        return config
 
     @router.get(
         "/workspaces/{workspace_id}/agent-assets",
@@ -344,6 +358,15 @@ def build_router(dependencies: ApiDependencies) -> APIRouter:
             external_stepping=request.external_stepping,
         )
 
+    @router.get("/experiments/active", response_model=tuple[ActiveExperimentView, ...])
+    async def active_experiments() -> tuple[ActiveExperimentView, ...]:
+        """List prepared and live experiments on this backend, across all workspaces."""
+        names = {item.workspace_id: item.name for item in await dependencies.workspaces.list()}
+        sessions = dependencies.agent_sessions
+        return await dependencies.runtimes.active_experiments(
+            names, sessions.status if sessions else None
+        )
+
     @router.get("/experiments/{experiment_id}", response_model=ExperimentView)
     async def get_experiment(experiment_id: UUID) -> ExperimentView:
         return await dependencies.runtimes.view(experiment_id)
@@ -376,14 +399,31 @@ def build_router(dependencies: ApiDependencies) -> APIRouter:
     @router.post("/experiments/{experiment_id}/local-step", response_model=LocalObservationFrame)
     async def local_step_experiment(
         experiment_id: UUID, request: ExternalLocalStepRequest
-    ) -> LocalObservationFrame:
+    ) -> LocalObservationFrame | JSONResponse:
         frame = await step_experiment(experiment_id, request)
-        return local_observations(
+        observations = local_observations(
             frame,
             radius_m=request.radius_m,
             vehicle_ids=request.vehicle_ids,
             automation_levels=request.automation_levels,
             all_vehicles=request.all_vehicles,
+            include_road_context=request.include_road_context,
+        )
+        if request.include_road_context:
+            return observations
+        # Older external clients use strict schemas and reject even nullable extra fields.
+        return JSONResponse(
+            observations.model_dump(
+                mode="json",
+                exclude={
+                    "observations": {
+                        "__all__": {
+                            "driving_context": True,
+                            "nearby_vehicles": {"__all__": {"relative"}},
+                        }
+                    }
+                },
+            )
         )
 
     @router.post("/experiments/{experiment_id}/pause", response_model=ExperimentView)

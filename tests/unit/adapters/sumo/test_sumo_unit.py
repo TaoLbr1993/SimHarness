@@ -135,6 +135,7 @@ def test_step_calls_traci_once_and_normalizes_snapshot() -> None:
     assert runtime.step_calls == [0.05]
     assert snapshot.simulation_time_ms == 50
     assert snapshot.sequence == 1
+    assert snapshot.vehicles[0].sequence == snapshot.sequence
     assert snapshot.vehicles[0].vehicle_id == "vehicle-1"
     assert snapshot.vehicles[0].lane_id == "-325_0"
     assert math.isclose(snapshot.vehicles[0].heading_rad, 0.0)
@@ -155,6 +156,7 @@ def test_step_keeps_cumulative_collision_vehicle_ids_after_the_collision_tick() 
     expected = ("target_L0_001", "target_L2_004")
     assert collision_snapshot.collision_vehicle_ids == expected
     assert later_snapshot.collision_vehicle_ids == expected
+    assert later_snapshot.vehicles[0].sequence == later_snapshot.sequence == 2
 
 
 def test_collision_freeze_preserves_the_contact_pose_after_lateral_drift() -> None:

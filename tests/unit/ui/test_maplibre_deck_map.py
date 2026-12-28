@@ -166,6 +166,24 @@ def test_map_reset_uses_one_camera_transition_for_bounds_and_orientation() -> No
     assert "maxZoom:18,pitch:0,bearing:0" in bundle
 
 
+def test_preview_only_refit_is_cancelled_by_navigation_and_reenabled_by_reset() -> None:
+    source = (MAP_WEB_ROOT / "src/app.js").read_text(encoding="utf-8")
+    bundle = (MAP_WEB_ROOT / "bundle/map.js").read_text(encoding="utf-8")
+    host = (MAP_WEB_ROOT.parents[1] / "widgets/maplibre_deck_map.py").read_text(encoding="utf-8")
+
+    assert "fit_preview_on_resize: bool = False" in host
+    assert 'options.get("fitPreview") === "1"' in source
+    assert "fitPreview" in bundle
+    reset = source.split("function resetView(", 1)[1].split("function resizeMapAfterLayout", 1)[0]
+    assert "state.keepPreviewFitted = fitPreviewOnResize" in reset
+    interaction = source.split('map.on("movestart",', 1)[1].split('map.on("resize",', 1)[0]
+    assert "if (event.originalEvent)" in interaction
+    assert "state.keepPreviewFitted = false" in interaction
+    resize = source.split('map.on("resize",', 1)[1].split('map.on("zoomend",', 1)[0]
+    assert "if (state.keepPreviewFitted)" in resize
+    assert "resetView(0)" in resize
+
+
 def test_live_map_exposes_a_maximize_control_above_navigation_and_resizes_in_place() -> None:
     source = (MAP_WEB_ROOT / "src/app.js").read_text(encoding="utf-8")
     css = (MAP_WEB_ROOT / "styles.css").read_text(encoding="utf-8")

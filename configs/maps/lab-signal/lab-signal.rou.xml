@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="4.8" width="1.8" minGap="2" tau="1.05"
+           accel="2.6" decel="4.5" maxSpeed="13.89" speedFactor="1" speedDev="0" sigma="0"
+           lcSpeedGain="0" lcKeepRight="0" lcCooperative="0" />
+    <route id="eastbound" edges="west_in east_out" />
+    <route id="westbound" edges="east_in west_out" />
+    <route id="northbound" edges="south_in north_out" />
+    <route id="southbound" edges="north_in south_out" />
+    <!-- Eastbound lead and ego queue at red while the cross street clears. -->
+    <vehicle id="lead" type="car" route="eastbound" depart="0" departLane="0" departPos="148" departSpeed="11.11" />
+    <vehicle id="ego" type="car" route="eastbound" depart="0" departLane="0" departPos="116" departSpeed="11.11" />
+    <vehicle id="trail" type="car" route="eastbound" depart="0" departLane="0" departPos="84" departSpeed="11.11" />
+    <vehicle id="courier" type="car" route="eastbound" depart="0" departLane="1" departPos="131" departSpeed="11.11" />
+    <vehicle id="opposite" type="car" route="westbound" depart="0" departLane="1" departPos="327" departSpeed="11.11" />
+    <vehicle id="north" type="car" route="northbound" depart="0" departLane="0" departPos="161" departSpeed="13.89" />
+    <vehicle id="north_tail" type="car" route="northbound" depart="0" departLane="0" departPos="120" departSpeed="13.89" />
+    <vehicle id="south" type="car" route="southbound" depart="0" departLane="0" departPos="140" departSpeed="13.89" />
+    <vehicle id="late_south" type="car" route="southbound" depart="6" departLane="0" departPos="8" departSpeed="11.11" />
+</routes>

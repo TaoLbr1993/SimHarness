@@ -1,9 +1,11 @@
-"""Coordinate vehicle assignment, agent decisions and synchronous SUMO steps."""
+"""Coordinate vehicle assignment, scheduled decisions and synchronous traffic steps."""
 
 import logging
 import sys
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from uuid import UUID
 
 from trafficverse.api.models import (
@@ -12,11 +14,15 @@ from trafficverse.api.models import (
     VehicleControlRequest,
 )
 from trafficverse.domain.enums import AutomationLevel, ExperimentStatus
-from trafficverse.domain.models.observation import LocalObservationFrame, VehicleObservation
+from trafficverse.domain.models.observation import (
+    LocalObservationFrame,
+    VehicleObservation,
+    restrict_observation,
+)
 
 from .agent import DrivingAgent
 from .client import SimulationClient
-from .config import HarnessConfig
+from .config import Binding, HarnessConfig, observation_request_radius
 from .models.base import VehicleAgent
 from .skills.provider import FileSkillProvider
 from .tracing import DecisionHistory, capture_decision
@@ -31,6 +37,7 @@ class AgentManager:
         self._config = config
         self._client = client
         self._agents = agents
+        self._next_decision_ms: dict[str, int] = {}
         if set(agents) != {binding.name for binding in config.bindings}:
             raise ValueError("agent instances must match the configured binding names")
         provider = FileSkillProvider(config.skills_directory)
@@ -39,14 +46,16 @@ class AgentManager:
             for binding in config.bindings
         }
 
-    def _assign(self, frame: LocalObservationFrame) -> dict[str, list[VehicleObservation]]:
+    def _due_observations(
+        self, frame: LocalObservationFrame
+    ) -> dict[str, list[VehicleObservation]]:
         assignments: dict[str, list[VehicleObservation]] = {
             binding.name: [] for binding in self._config.bindings
         }
         for observation in frame.observations:
             vehicle = observation.ego
             matching = [
-                binding.name
+                binding
                 for binding in self._config.bindings
                 if binding.all_vehicles
                 or vehicle.vehicle_id in binding.vehicle_ids
@@ -54,10 +63,18 @@ class AgentManager:
             ]
             if len(matching) > 1:
                 raise ValueError(
-                    f"vehicle {vehicle.vehicle_id} matches multiple agents: {matching}"
+                    f"vehicle {vehicle.vehicle_id} matches multiple agents: "
+                    f"{[binding.name for binding in matching]}"
                 )
             if matching:
-                assignments[matching[0]].append(observation)
+                binding = matching[0]
+                if frame.simulation_time_ms < self._next_decision_ms.get(binding.name, 0):
+                    continue
+                radius = binding.observation_radius_m or self._config.observation_radius_m
+                # Accept a caller's narrower observation without inventing coverage.
+                if radius < observation.radius_m:
+                    observation = restrict_observation(observation, radius)
+                assignments[binding.name].append(observation)
         return assignments
 
     def actions_for(
@@ -67,17 +84,40 @@ class AgentManager:
         should_continue: Callable[[], bool] | None = None,
         history: DecisionHistory | None = None,
     ) -> tuple[VehicleControlRequest, ...]:
-        assignments = self._assign(frame)
-        actions: list[VehicleControlRequest] = []
-        for binding in self._config.bindings:
+        assignments = self._due_observations(frame)
+        due = [binding for binding in self._config.bindings if assignments[binding.name]]
+
+        def decide(binding: Binding) -> tuple[VehicleControlRequest, ...]:
             if should_continue is not None and not should_continue():
                 return ()
             observations = tuple(assignments[binding.name])
+            return self._group_actions(binding, frame, observations, history)
+
+        workers = min(self._config.max_parallel_groups, len(due))
+        if workers <= 1:
+            groups = [decide(binding) for binding in due]
+        else:
+            # Each worker owns its trace context. Collect in configuration order even
+            # when the providers finish out of order. All groups see the same frame.
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="agent-group") as pool:
+                futures = [pool.submit(copy_context().run, decide, binding) for binding in due]
+                groups = [future.result() for future in futures]
+        if should_continue is not None and not should_continue():
+            return ()
+        actions = tuple(action for group in groups for action in group)
+        return ExternalStepRequest(expected_sequence=frame.sequence, actions=actions).actions
+
+    def _group_actions(
+        self,
+        binding: Binding,
+        frame: LocalObservationFrame,
+        observations: tuple[VehicleObservation, ...],
+        history: DecisionHistory | None,
+    ) -> tuple[VehicleControlRequest, ...]:
+        try:
             with capture_decision(history, binding, frame, observations) as capture:
                 allowed = {item.ego.vehicle_id for item in observations}
-                decisions = (
-                    self._driving_agents[binding.name].decide(observations) if observations else ()
-                )
+                decisions = self._driving_agents[binding.name].decide(observations)
                 group_actions = []
                 for decision in decisions:
                     action = VehicleControlRequest.model_validate(decision)
@@ -87,10 +127,15 @@ class AgentManager:
                 validated = ExternalStepRequest(
                     expected_sequence=frame.sequence, actions=tuple(group_actions)
                 ).actions
-                actions.extend(validated)
                 if capture:
                     capture.finish(validated)
-        return ExternalStepRequest(expected_sequence=frame.sequence, actions=tuple(actions)).actions
+                return validated
+        except Exception:
+            # A provider or custom policy can throw with credentials in the exception.
+            logger.warning(
+                "agent.group_decision_failed group=%s sequence=%s", binding.name, frame.sequence
+            )
+            return ()
 
     def _step_request(
         self, sequence: int, actions: tuple[VehicleControlRequest, ...]
@@ -98,7 +143,11 @@ class AgentManager:
         return ExternalLocalStepRequest(
             expected_sequence=sequence,
             actions=actions,
-            radius_m=self._config.observation_radius_m,
+            radius_m=observation_request_radius(
+                self._config.observation_radius_m,
+                (binding.observation_radius_m for binding in self._config.bindings),
+            ),
+            include_road_context=True,
             all_vehicles=any(binding.all_vehicles for binding in self._config.bindings),
             vehicle_ids=tuple(
                 sorted({v for binding in self._config.bindings for v in binding.vehicle_ids})
@@ -117,11 +166,23 @@ class AgentManager:
         actions: tuple[VehicleControlRequest, ...],
         frame: LocalObservationFrame,
     ) -> None:
-        assignments = self._assign(previous)
+        if not any(b.decision_interval_ms or b.memory.enabled for b in self._config.bindings):
+            return
+        assignments = self._due_observations(previous)
         for binding in self._config.bindings:
-            self._driving_agents[binding.name].record_transition(
-                tuple(assignments[binding.name]), actions, frame
-            )
+            # Advance the clock only after the engine accepted this frame. A pause
+            # during inference can then safely retry the same decision after resume.
+            period = binding.decision_interval_ms
+            now = previous.simulation_time_ms
+            due = self._next_decision_ms.get(binding.name, now)
+            if period and assignments[binding.name]:
+                self._next_decision_ms[binding.name] = due + ((now - due) // period + 1) * period
+            if binding.memory.enabled:
+                # Only decisions occupy the bounded driving history. On other steps
+                # the store can still evict vehicles that have left the simulation.
+                self._driving_agents[binding.name].record_transition(
+                    tuple(assignments[binding.name]), actions, frame
+                )
 
     def run(self) -> UUID:
         owned = self._config.experiment_id is None

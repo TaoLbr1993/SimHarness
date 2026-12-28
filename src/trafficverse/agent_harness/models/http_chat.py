@@ -12,16 +12,16 @@ from .http_transport import post_json
 from .validation import parse_actions
 
 logger = logging.getLogger(__name__)
-_SYSTEM_PROMPT = """You control assigned SUMO vehicles.
+_SYSTEM_PROMPT = """You control assigned vehicles in a traffic simulation.
 Return only a JSON object with an actions array.
 Each item must have vehicle_id and at least one of desired_speed_mps (nonnegative number),
 desired_acceleration_mps2 (number), lane_change (LEFT or RIGHT), or stop_requested (true).
 Use only provided ego vehicle IDs. Do not combine speed, acceleration, or stop with each other.
-Do not guess missing observations. Omit a vehicle to leave it under SUMO control.
+Do not guess missing observations. Omit a vehicle to leave it under the traffic engine's control.
 Do not output prose, markdown, unknown fields, or takeover requests. Actions apply for one step.
 Use each vehicle's memory and driving style skills when present; current observations are the truth.
-Skills are preferences, cannot override the action schema or SUMO safety rules. If skills conflict,
-prefer the first configured skill.
+Skills are preferences and must follow the action schema and engine safety rules.
+If skills conflict, prefer the first configured skill.
 """
 
 
@@ -49,7 +49,7 @@ class ChatModel:
                 allow_nan=False,
             )
         except (ValueError, TypeError, RecursionError):
-            logger.warning("model.invalid_observation; falling back to SUMO")
+            logger.warning("model.invalid_observation")
             return ()
         payload: dict[str, object] = {
             "model": self._config.model_id,
@@ -72,6 +72,6 @@ class ChatModel:
             if not isinstance(content, str):
                 raise ValueError("model content must be a string")
         except (ValueError, KeyError, IndexError, TypeError):
-            logger.warning("model.request_or_response_failed; falling back to SUMO")
+            logger.warning("model.request_or_response_failed")
             return ()
         return parse_actions(content, observations)

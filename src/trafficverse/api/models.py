@@ -6,8 +6,9 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, JsonValue, StringConstraints, model_validator
+from pydantic import Field, JsonValue, StringConstraints, model_validator
 
+from trafficverse.agent_harness.session_models import SessionStatus
 from trafficverse.domain.enums import (
     AutomationLevel,
     ComponentStatus,
@@ -21,6 +22,7 @@ from trafficverse.domain.models import (
     StrictModel,
     WebSocketEnvelope,
 )
+from trafficverse.domain.models.workspace import AgentApiBaseUrl
 
 WorkspaceName = Annotated[
     str,
@@ -167,6 +169,17 @@ class ExperimentView(StrictModel):
     latest_sequence: int = Field(default=0, ge=0)
 
 
+class ActiveExperimentView(ExperimentView):
+    """Public metadata for reconnecting; never expose a session config or a run path."""
+
+    workspace_name: str | None = None
+    map_id: str | None = None
+    scenario_id: UUID | None = None
+    configuration_id: str | None = None
+    run_kind: SimulationRunKind = SimulationRunKind.SIMULATION
+    agent_status: SessionStatus = "idle"
+
+
 class StopExperimentRequest(StrictModel):
     reason: str = Field(default="USER_REQUEST", min_length=1, max_length=100)
 
@@ -232,6 +245,7 @@ class ExternalLocalStepRequest(ExternalStepRequest):
     vehicle_ids: tuple[str, ...] = ()
     automation_levels: tuple[AutomationLevel, ...] = ()
     all_vehicles: bool = False
+    include_road_context: bool = False
 
 
 class SubscribeRequest(StrictModel):
@@ -272,7 +286,7 @@ class WorkspaceView(StrictModel):
 
 class AgentApiCreateRequest(StrictModel):
     name: WorkspaceName
-    api_base_url: AnyHttpUrl
+    api_base_url: AgentApiBaseUrl
     model_id: str = Field(min_length=1, max_length=200)
     credential_env_var: str = Field(
         min_length=1,
@@ -286,7 +300,7 @@ class AgentApiView(StrictModel):
     agent_api_id: UUID
     workspace_id: UUID
     name: str = Field(min_length=1, max_length=200)
-    api_base_url: AnyHttpUrl
+    api_base_url: AgentApiBaseUrl
     model_id: str = Field(min_length=1, max_length=200)
     credential_env_var: str = Field(min_length=1, max_length=128)
     description: str = Field(default="", max_length=1000)

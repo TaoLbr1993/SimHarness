@@ -255,6 +255,7 @@ def test_core_api_discovers_image2road_as_directly_runnable_sumo_package(
         repository_root=REPOSITORY_ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=tmp_path / "sumo",
+        ephemeral_workspaces=True,
     )
 
     with TestClient(app) as client:
@@ -283,7 +284,10 @@ def test_map_catalog_preserves_previous_response_unless_engine_metadata_is_reque
     tmp_path: Path,
 ) -> None:
     app = build_core_api(
-        SCENARIO_PATH, repository_root=REPOSITORY_ROOT, artifact_root=tmp_path / "maps"
+        SCENARIO_PATH,
+        repository_root=REPOSITORY_ROOT,
+        artifact_root=tmp_path / "maps",
+        ephemeral_workspaces=True,
     )
     with TestClient(app) as client:
         legacy = client.get("/api/v1/maps").json()
@@ -308,6 +312,7 @@ def test_invalid_native_highway_duration_returns_validation_error(tmp_path: Path
         repository_root=REPOSITORY_ROOT,
         artifact_root=tmp_path / "maps",
         configuration_root=tmp_path / "configs",
+        ephemeral_workspaces=True,
     )
     with TestClient(app) as client:
         workspace = client.get("/api/v1/workspaces").json()[0]["workspace_id"]

@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QResizeEvent
 from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLayout,
     QProgressBar,
     QScrollArea,
     QSizePolicy,
@@ -31,6 +33,8 @@ from ui.localized_widgets import (
 from ui.models import TRAFFIC_SCENARIO_PRESETS, MapSummary, WorkspaceOverview, WorkspaceSummary
 from ui.views.components import PAGE_CONTENT_MARGIN, empty_state, metric_card, panel
 from ui.widgets import MapLibreDeckMapWidget
+
+_PREVIEW_HEIGHT = 520
 
 
 class WorkspaceEditDialog(QDialog):
@@ -195,6 +199,12 @@ class WorkspaceOverviewPage(QWidget):
     def workspace(self) -> WorkspaceSummary | None:
         return self._workspace
 
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        # Leave room for the workspace header and summary cards on shorter displays.
+        height = max(_PREVIEW_HEIGHT // 2, min(_PREVIEW_HEIGHT, event.size().height() // 2))
+        self.preview_map.setMinimumHeight(height)
+
     def set_workspace(self, workspace: WorkspaceSummary | None) -> None:
         self._workspace = workspace
         available = workspace is not None
@@ -348,15 +358,18 @@ class WorkspaceOverviewPage(QWidget):
         preview = QFrame()
         preview.setObjectName("workspacePreview")
         preview_layout = QVBoxLayout(preview)
+        # The stylesheet's card minimum must never clip the map or overlap its status.
+        preview_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         self.preview_title = QLabel("区域预览")
         self.preview_title.setObjectName("panelTitle")
         preview_layout.addWidget(self.preview_title)
         self.preview_map = MapLibreDeckMapWidget(
             load_page=self._load_web_map,
             show_legend=False,
+            fit_preview_on_resize=True,
         )
         self.preview_map.setObjectName("workspacePreviewMap")
-        self.preview_map.setMinimumHeight(520)
+        self.preview_map.setMinimumHeight(_PREVIEW_HEIGHT)
         preview_layout.addWidget(self.preview_map, 1)
         self.preview_status = QLabel("正在加载标准路网预览……")
         self.preview_status.setObjectName("workspacePreviewStatus")

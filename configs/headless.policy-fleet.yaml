@@ -1,0 +1,26 @@
+# One shared SUMO scene, six local vehicle policies. The first ramp car stays native.
+# simharness run --config configs/headless.policy-fleet.yaml
+schema_version: "1.0"
+map_id: lab-merge
+engine: sumo
+max_steps: 400
+observation_radius_m: 100
+bindings:
+  - name: mainline
+    vehicle_ids: [ego]
+    wrapper: trafficverse.agent_harness.models.rules:MergeAssistDriver
+  - name: front
+    vehicle_ids: [lead]
+    wrapper: trafficverse.agent_harness.models.rules:IdmDriver
+  - name: following
+    vehicle_ids: [trail]
+    wrapper: trafficverse.agent_harness.models.rules:SmoothDriver
+  - name: outer_lane
+    vehicle_ids: [swift]
+    wrapper: trafficverse.agent_harness.models.rules:DefensiveDriver
+  - name: upstream
+    vehicle_ids: [courier]
+    wrapper: trafficverse.agent_harness.models.rules:PreviewDriver
+  - name: ramp_queue
+    vehicle_ids: [ramp_tail]
+    wrapper: trafficverse.agent_harness.models.rules:QueueDriver

@@ -140,7 +140,10 @@ class DecisionHistory:
         with self._lock:
             for record in tuple(self._records.values()):
                 if record.sequence == sequence and record.outcome == "pending":
-                    self.update(record.record_id, outcome=outcome)
+                    result = (
+                        "failed" if outcome == "submitted" and record.state == "failed" else outcome
+                    )
+                    self.update(record.record_id, outcome=result)
 
 
 class DecisionCapture:
@@ -154,6 +157,8 @@ class DecisionCapture:
         shortened = len(inputs) > 100
         for item in inputs[:100]:
             observation = item.observation
+            context = observation.driving_context
+            road = context.road if context else None
             memory = item.memory or ()
             shortened |= (
                 len(observation.nearby_vehicles) > 3
@@ -168,6 +173,10 @@ class DecisionCapture:
                     lane_id=observation.ego.lane_id,
                     radius_m=observation.radius_m,
                     nearby_count=len(observation.nearby_vehicles),
+                    lane_speed_limit_mps=road.lane_speed_limit_mps if road else None,
+                    leader_id=context.leader_id if context else None,
+                    follower_id=context.follower_id if context else None,
+                    destination_edge_id=road.destination_edge_id if road else None,
                     nearby=tuple(
                         NearbyInputPreview(
                             vehicle_id=near.vehicle.vehicle_id,
@@ -232,13 +241,13 @@ class DecisionCapture:
             actions_text=text[:_TEXT_LIMIT],
             truncated=record.truncated or len(text) > _TEXT_LIMIT,
             message=(
-                "调用异常，本轮使用 SUMO"
+                "调用异常，本轮使用仿真引擎"
                 if failed
                 else "无匹配车辆，未调用模型"
                 if skipped
                 else (
                     f"有效动作 {len(actions)}，"
-                    f"其余 {record.vehicle_count - len(actions)} 辆使用 SUMO"
+                    f"其余 {record.vehicle_count - len(actions)} 辆使用仿真引擎"
                 )
             ),
         )

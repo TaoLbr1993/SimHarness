@@ -9,17 +9,22 @@ from pathlib import Path
 
 import yaml
 
+from trafficverse.config.models import MapManifest
 from trafficverse.domain.models.common import Vector3
 from trafficverse.maps.errors import MapCompileError
 from trafficverse.maps.models import (
     MAP_COMPILER_VERSION,
-    NETWORK_SCHEMA_VERSION,
     Lane,
     LaneLink,
     RoadNetwork,
     TrafficSignal,
 )
 from trafficverse.maps.validation import shortest_route, validate_network
+
+# Manifest v1.1 requires both non-empty strings. This compiler produces preview
+# geometry only, so neither field can claim a SUMO build or a runnable command.
+SUMO_NOT_GENERATED = "not-generated"
+SUMO_NOT_RUN = "not-run"
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,10 +198,15 @@ class OpenDriveMapCompiler:
         try:
             root = ET.fromstring(source.read_bytes())
         except (OSError, ET.ParseError) as error:
-            raise MapCompileError(f"invalid OpenDRIVE XML: {source}: {error}") from error
+            raise MapCompileError(f"invalid OpenDRIVE XML: {source.name}: {error}") from error
         if root.tag != "OpenDRIVE":
             raise MapCompileError("OpenDRIVE root element is required")
-        network = self._build_network(root, map_id)
+        try:
+            network = self._build_network(root, map_id)
+        except KeyError as error:
+            raise MapCompileError(f"missing OpenDRIVE field or reference: {error}") from error
+        except ArithmeticError as error:
+            raise MapCompileError("invalid numeric OpenDRIVE geometry") from error
         validate_network(network)
         output_directory.mkdir(parents=True, exist_ok=True)
         network_path = output_directory / "network.json"
@@ -260,22 +270,25 @@ class OpenDriveMapCompiler:
         for name in sorted(asset_names):
             path = output_directory / name
             files[name] = f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}"
-        manifest = {
-            "schema_version": "1.0",
-            "map_id": map_id,
-            "carla_map": carla_map,
-            "carla_version": carla_version,
-            "network_schema_version": NETWORK_SCHEMA_VERSION,
-            "compiler_version": MAP_COMPILER_VERSION,
-            "source_repository": source_repository,
-            "source_ref": source_ref,
-            "validated": True,
-            "max_registration_error_m": 0.001,
-            "strict_signal_mapping": True,
-            "files": files,
-        }
+        manifest = MapManifest(
+            map_id=map_id,
+            carla_map=carla_map,
+            carla_version=carla_version,
+            sumo_version=SUMO_NOT_GENERATED,
+            network_schema_version=network.schema_version,
+            compiler_version=MAP_COMPILER_VERSION,
+            source_repository=source_repository,
+            source_ref=source_ref,
+            sumo_generation_command=SUMO_NOT_RUN,
+            validated=True,
+            max_registration_error_m=0.001,
+            strict_signal_mapping=True,
+            files=files,
+        )
         manifest_path = output_directory / "manifest.yaml"
-        manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=True), encoding="utf-8")
+        manifest_path.write_text(
+            yaml.safe_dump(manifest.model_dump(mode="json"), sort_keys=True), encoding="utf-8"
+        )
         return MapCompileResult(
             network_path,
             geojson_path,

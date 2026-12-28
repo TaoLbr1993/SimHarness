@@ -1,0 +1,8 @@
+# A local, credential-free candidate for simharness shadow.
+# Shadow reads the map and observations from the trace. Headless also accepts this file.
+schema_version: '1.0'
+map_id: lab-brake-wave
+bindings:
+  - name: eco_driver
+    wrapper: trafficverse.agent_harness.models.rules:EcoDriver
+    vehicle_ids: [ego]

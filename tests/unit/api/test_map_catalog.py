@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from threading import Event
 from typing import cast
 from unittest.mock import patch
 
@@ -16,8 +17,11 @@ from trafficverse.api.command_bus import ExperimentCommandBus
 from trafficverse.api.map_catalog import MapCatalog
 from trafficverse.api.models import ReadinessComponent
 from trafficverse.application.workspace_service import WorkspaceService
+from trafficverse.config.loader import validate_map_manifest
+from trafficverse.config.models import MapManifest
 from trafficverse.domain.enums import ErrorCode
 from trafficverse.domain.errors import TrafficVerseError
+from trafficverse.maps.errors import MapCompileError
 from trafficverse.maps.sumo_package import load_sumo_package
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
@@ -39,26 +43,137 @@ def test_town04_upload_compiles_as_async_job(tmp_path: Path) -> None:
         catalog = MapCatalog((MAP_DIRECTORY,), artifact_root=tmp_path)
         job = await catalog.import_opendrive((MAP_DIRECTORY / "Town04.xodr").read_bytes())
 
-        completed = await catalog.wait_for_job(job.job_id)
+        completed = await asyncio.wait_for(catalog.wait_for_job(job.job_id), timeout=30)
 
         assert completed.status == "SUCCEEDED"
         assert completed.map_id is not None
-        assert catalog.manifest(completed.map_id).validated
+        manifest = catalog.manifest(completed.map_id)
+        assert manifest.validated
+        assert manifest.source_repository == "local-upload"
+        assert manifest.source_ref == manifest.files["source.xodr"]
+        preview = next(m for m in catalog.list_maps() if m.map_id == completed.map_id)
+        assert preview.validated and preview.manifest_available
+        assert "preview" in (preview.display_name or "")
+        assert catalog.network_geojson(completed.map_id)["type"] == "FeatureCollection"
+        with pytest.raises(
+            TrafficVerseError, match="SUMO assets have not been generated"
+        ) as caught:
+            catalog.sumo_package(completed.map_id)
+        assert caught.value.code == ErrorCode.MAP_ASSET_INVALID
+        assert await catalog.wait_for_job(job.job_id) == completed
         await catalog.close()
 
     asyncio.run(exercise())
 
 
-def test_invalid_upload_has_structured_failed_job(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [b"<not-opendrive />", b"<OpenDRIVE><road /></OpenDRIVE>", b"<OpenDRIVE>"],
+)
+def test_invalid_upload_has_structured_failed_job(tmp_path: Path, payload: bytes) -> None:
     async def exercise() -> None:
         catalog = MapCatalog((MAP_DIRECTORY,), artifact_root=tmp_path)
-        job = await catalog.import_opendrive(b"<not-opendrive />")
+        job = await catalog.import_opendrive(payload)
 
-        completed = await catalog.wait_for_job(job.job_id)
+        completed = await asyncio.wait_for(catalog.wait_for_job(job.job_id), timeout=5)
 
         assert completed.status == "FAILED"
         assert completed.error_code == "MAP_ASSET_INVALID"
         assert completed.errors
+        assert completed.map_id is None
+        assert len(catalog.list_maps()) == 1
+        await catalog.close()
+
+    asyncio.run(exercise())
+
+
+def test_corrupt_compiled_preview_is_never_published(tmp_path: Path) -> None:
+    def corrupt_and_validate(path: Path) -> MapManifest:
+        assert path.is_relative_to(tmp_path)
+        (path.parent / "network.geojson").write_bytes(b"{}")
+        return validate_map_manifest(path, expected_carla_version="0.9.16")
+
+    async def exercise() -> None:
+        catalog = MapCatalog((), artifact_root=tmp_path)
+        with patch("trafficverse.api.map_catalog._validate_manifest", corrupt_and_validate):
+            job = await catalog.import_opendrive((MAP_DIRECTORY / "Town04.xodr").read_bytes())
+            completed = await asyncio.wait_for(catalog.wait_for_job(job.job_id), timeout=30)
+        assert completed.status == "FAILED"
+        assert completed.error_code == "MAP_ASSET_INVALID"
+        assert completed.map_id is None
+        assert catalog.list_maps() == ()
+        assert not (tmp_path / str(job.job_id) / "published").exists()
+        await catalog.close()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (MapCompileError("corrupt routes"), "MAP_ASSET_INVALID"),
+        (RuntimeError("worker details"), "COMPONENT_UNAVAILABLE"),
+    ],
+)
+def test_failed_import_finishes_for_all_waiters(
+    tmp_path: Path, failure: Exception, expected_code: str
+) -> None:
+    async def exercise() -> None:
+        catalog = MapCatalog((), artifact_root=tmp_path)
+        with patch("trafficverse.api.map_catalog._compile_preview", side_effect=failure):
+            job = await catalog.import_opendrive(b"<OpenDRIVE />")
+            first, second = await asyncio.wait_for(
+                asyncio.gather(catalog.wait_for_job(job.job_id), catalog.wait_for_job(job.job_id)),
+                timeout=5,
+            )
+        assert first == second == catalog.import_job(job.job_id)
+        assert first.status == "FAILED"
+        assert first.error_code == expected_code
+        assert "worker details" not in str(first.errors)
+        assert first.map_id is None
+        assert catalog.list_maps() == ()
+        await catalog.close()
+
+    asyncio.run(exercise())
+
+
+def test_cancelled_waiter_does_not_cancel_import(tmp_path: Path) -> None:
+    gate = Event()
+
+    def blocked_worker(*_args: object) -> None:
+        gate.wait(timeout=5)
+        raise MapCompileError("bad route")
+
+    async def exercise() -> None:
+        catalog = MapCatalog((), artifact_root=tmp_path)
+        with patch("trafficverse.api.map_catalog._compile_preview", side_effect=blocked_worker):
+            job = await catalog.import_opendrive(b"<OpenDRIVE />")
+            waiter = asyncio.create_task(catalog.wait_for_job(job.job_id))
+            try:
+                await asyncio.sleep(0)
+                waiter.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await waiter
+                assert catalog.import_job(job.job_id).status == "RUNNING"
+            finally:
+                gate.set()
+            completed = await asyncio.wait_for(catalog.wait_for_job(job.job_id), timeout=5)
+            assert completed.status == "FAILED"
+            assert completed.errors == ("bad route",)
+        await catalog.close()
+
+    asyncio.run(exercise())
+
+
+def test_job_cancelled_before_start_reaches_terminal_state(tmp_path: Path) -> None:
+    async def exercise() -> None:
+        catalog = MapCatalog((), artifact_root=tmp_path)
+        job = await catalog.import_opendrive(b"<OpenDRIVE />")
+        catalog._tasks[job.job_id].cancel()
+        completed = await asyncio.wait_for(catalog.wait_for_job(job.job_id), timeout=5)
+        assert completed.status == "FAILED"
+        assert completed.error_code == "COMPONENT_UNAVAILABLE"
+        assert catalog.list_maps() == ()
         await catalog.close()
 
     asyncio.run(exercise())

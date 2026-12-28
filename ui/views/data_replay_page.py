@@ -18,13 +18,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui.localization import tr
+from ui.api_client.decision_archive import DecisionArchiveClient
+from ui.api_client.replay_moments import ReplayMomentClient
+from ui.localization import language, tr
 from ui.localized_widgets import (
     QLabel,
     QPushButton,
 )
 from ui.models import ReplayMetric, ReplayRecord, ReplayRoadResult, ReplayTrend
+from ui.models.decision_archive import ArchiveTarget
 from ui.views.components import PAGE_CONTENT_MARGIN
+from ui.views.decision_archive_dialog import DecisionArchiveDialog
+from ui.views.replay_moments_dialog import ReplayMomentsDialog
 
 _MAP_MODES = (
     ("average_speed", "道路平均速度分布"),
@@ -298,15 +303,21 @@ class DataReplayPage(QWidget):
 
     back_requested = Signal()
     playback_requested = Signal(str)
+    moment_requested = Signal(str, int)
     export_requested = Signal(str)
 
     def __init__(
         self,
         record: ReplayRecord | None = None,
         parent: QWidget | None = None,
+        *,
+        api_url: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("dataReplayPage")
+        self._api_url = api_url
+        self._archive: DecisionArchiveDialog | None = None
+        self._moments: ReplayMomentsDialog | None = None
         self._record: ReplayRecord | None = None
         self._summary_values: dict[str, QLabel] = {}
         self._metric_cards: list[_ReplayMetricCard] = []
@@ -346,6 +357,16 @@ class DataReplayPage(QWidget):
         return self._record.run_id if self._record is not None else ""
 
     def set_record(self, record: ReplayRecord) -> None:
+        if (
+            self._record is None
+            or record.run_id != self._record.run_id
+            or record.workspace_id != self._record.workspace_id
+            or record.experiment_id != self._record.experiment_id
+        ):
+            if self._archive is not None:
+                self._archive.reject()
+            if self._moments is not None:
+                self._moments.reject()
         self._record = record
         self.timestamp_badge.setText(self._datetime_text(record.created_at))
         status = tr(_STATUS_LABELS[record.status.value])
@@ -386,6 +407,15 @@ class DataReplayPage(QWidget):
             else "该历史记录未包含结构化回放数据"
         )
         self.export_button.setEnabled(record.export_available)
+        can_read = bool(self._api_url and record.workspace_id and record.experiment_id)
+        self.moments_button.setEnabled(can_read and record.replay_available)
+        self.decisions_button.setEnabled(can_read)
+        tooltip = (
+            ("Read saved Agent decisions", "读取该实验已保存的智能体输入和输出")
+            if can_read
+            else ("Archive identity unavailable for this run", "此记录缺少决策回看所需的标识")
+        )
+        self.decisions_button.setToolTip(tooltip[0] if language() == "en" else tooltip[1])
 
     @Slot(object)
     def set_network(self, geojson: object) -> None:
@@ -456,7 +486,25 @@ class DataReplayPage(QWidget):
         return frame
 
     def _metrics_section(self) -> QFrame:
-        section, layout = self._section("核心结果指标")
+        section, layout = self._section("", with_title=False)
+        heading = QHBoxLayout()
+        title = QLabel("核心结果指标")
+        title.setObjectName("replaySectionTitle")
+        heading.addWidget(title)
+        heading.addStretch()
+        self.moments_button = QPushButton("Key moments  ↗" if language() == "en" else "关键时刻  ↗")
+        self.moments_button.setObjectName("replayMomentsButton")
+        self.moments_button.setEnabled(False)
+        self.moments_button.clicked.connect(self._open_moments)
+        heading.addWidget(self.moments_button)
+        self.decisions_button = QPushButton(
+            "Agent decision history  ↗" if language() == "en" else "智能体决策回看  ↗"
+        )
+        self.decisions_button.setObjectName("replayDecisionsButton")
+        self.decisions_button.setEnabled(False)
+        self.decisions_button.clicked.connect(self._open_decisions)
+        heading.addWidget(self.decisions_button)
+        layout.addLayout(heading)
         metrics = QHBoxLayout()
         metrics.setSpacing(10)
         for _ in range(7):
@@ -519,6 +567,56 @@ class DataReplayPage(QWidget):
         self.map_canvas = _RoadResultCanvas()
         layout.addWidget(self.map_canvas, 1)
         return section
+
+    def _open_moments(self) -> None:
+        record = self._record
+        if not record or not self._api_url or not record.experiment_id or not record.workspace_id:
+            return
+        if not record.replay_available:
+            return
+        if self._moments is not None:
+            self._moments.raise_()
+            return
+        target = ArchiveTarget(
+            run_id=record.run_id,
+            workspace_id=record.workspace_id,
+            experiment_id=record.experiment_id,
+        )
+        dialog = ReplayMomentsDialog(ReplayMomentClient(self._api_url, target), self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(self._moments_closed)
+        dialog.jump_requested.connect(lambda at: self.moment_requested.emit(target.run_id, at))
+        dialog.decisions_requested.connect(self._open_decisions_at)
+        self._moments = dialog
+        dialog.open()
+
+    def _moments_closed(self) -> None:
+        self._moments = None
+
+    def _open_decisions(self) -> None:
+        self._open_decisions_at(None)
+
+    def _open_decisions_at(self, sequence: int | None) -> None:
+        record = self._record
+        if not record or not self._api_url or not record.experiment_id or not record.workspace_id:
+            return
+        if self._archive is not None:
+            self._archive.raise_()
+            return
+        target = ArchiveTarget(
+            run_id=record.run_id,
+            workspace_id=record.workspace_id,
+            experiment_id=record.experiment_id,
+        )
+        self._archive = DecisionArchiveDialog(
+            DecisionArchiveClient(self._api_url, target), self, at_sequence=sequence
+        )
+        self._archive.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._archive.finished.connect(self._archive_closed)
+        self._archive.open()
+
+    def _archive_closed(self) -> None:
+        self._archive = None
 
     def _request_playback(self) -> None:
         if self._record is not None and self._record.replay_available:

@@ -17,7 +17,7 @@ from trafficverse.domain.enums import (
     SimulationRunKind,
 )
 from trafficverse.domain.models.common import StrictModel
-from trafficverse.domain.models.vehicle import TrafficLightState, VehicleState
+from trafficverse.domain.models.vehicle import TrafficLightState, VehicleRoadContext, VehicleState
 
 
 class TrafficSnapshot(StrictModel):
@@ -25,6 +25,7 @@ class TrafficSnapshot(StrictModel):
     simulation_time_ms: int = Field(ge=0)
     sequence: int = Field(ge=0)
     vehicles: tuple[VehicleState, ...] = ()
+    vehicle_road_context: dict[str, VehicleRoadContext] = Field(default_factory=dict, exclude=True)
     traffic_lights: tuple[TrafficLightState, ...] = ()
     collision_vehicle_ids: tuple[str, ...] = ()
     episode_ended: bool = False

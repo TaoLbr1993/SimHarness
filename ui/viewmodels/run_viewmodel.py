@@ -34,7 +34,9 @@ from ui.models import (
     WorldState,
 )
 from ui.models.map_selection import MapSelectionBounds
+from ui.models.protocol import ActiveExperimentView
 from ui.scene_language import Language, normalize_language, text
+from ui.viewmodels.active_experiments import CAPACITY_MESSAGE
 
 _AUTOMATION_LEVELS = ("L0", "L1", "L2", "L3", "L4", "L5")
 _SNAPSHOT_RECOVERY_INTERVAL_MS = 1_000
@@ -52,6 +54,7 @@ class RunViewModel(QObject):
     asset_network_changed = Signal(str, object)
     selected_map_changed = Signal(str)
     network_changed = Signal(object)
+    live_network_changed = Signal(object)
     vehicles_changed = Signal(object)
     collisions_changed = Signal(object)
     traffic_lights_changed = Signal(object)
@@ -63,6 +66,7 @@ class RunViewModel(QObject):
     control_availability_changed = Signal(object)
     connection_changed = Signal(str)
     monitor_requested = Signal()
+    capacity_conflict = Signal()
     history_catalog_changed = Signal(object)
     replay_record_changed = Signal(object)
     replay_network_changed = Signal(str, object)
@@ -113,6 +117,7 @@ class RunViewModel(QObject):
         self._agent_apis: tuple[AgentApiSummary, ...] = ()
         self._maps: tuple[MapSummary, ...] = ()
         self._history: tuple[ReplaySummary, ...] = ()
+        self._pending_replay: str | None = None
         self._selected_map_id: str | None = None
         self._saved_configuration_id: str | None = None
         self._saved_configuration_draft: SimulationConfigurationDraft | None = None
@@ -122,6 +127,10 @@ class RunViewModel(QObject):
         self._run_kind_for_create: _RunKind = "simulation"
         self._import_job_id: UUID | None = None
         self._experiment_id: UUID | None = None
+        self._live_map_id: str | None = None
+        self._displayed_live_map_id: str | None = None
+        self._attached_source: ActiveExperimentView | None = None
+        self._restart_source: ActiveExperimentView | None = None
         self._external_stepping_for_create = False
         self._experiment_workspace_id: UUID | None = None
         self._status: ExperimentStatus | None = None
@@ -130,7 +139,7 @@ class RunViewModel(QObject):
         self._launch_after_create = False
         self._start_after_prepare = False
         self._restart_after_stop = False
-        self._stop_for_relaunch_when_running = False
+        self._replace_after_prepare = False
         self._seen_vehicle_ids: set[str] = set()
         self._active_vehicle_ids: set[str] = set()
         self._vehicle_entered_at_ms: dict[str, int] = {}
@@ -422,6 +431,7 @@ class RunViewModel(QObject):
         self.workspace_context_changed.emit(None)
 
     def load_simulation_result(self, run_id: str) -> None:
+        self.cancel_pending_replay()
         if run_id not in {item.run_id for item in self._history}:
             self.notification.emit("error", "所选历史仿真记录不存在。")
             return
@@ -429,7 +439,12 @@ class RunViewModel(QObject):
         self._rest.get_simulation_network(run_id)
 
     def load_replay_window(self, run_id: str, from_time_ms: int = 0) -> None:
+        self._pending_replay = f"simulation.replay:{run_id}:{from_time_ms}"
         self._rest.get_simulation_replay(run_id, from_time_ms)
+
+    def cancel_pending_replay(self) -> None:
+        """Ignore a late replay page after exit, rewind, or a different seek."""
+        self._pending_replay = None
 
     def export_simulation_result(self, run_id: str, target: Path) -> None:
         self._rest.export_simulation(run_id, target)
@@ -580,21 +595,25 @@ class RunViewModel(QObject):
         self._run_kind_for_create = run_kind
         self.launch_experiment()
 
-    def create_experiment(self) -> bool:
+    def create_experiment(self, source: ActiveExperimentView | None = None) -> bool:
         if self._active_workspace_id is None:
             self.notification.emit("error", "请先进入工作区，再创建仿真实验。")
             return False
-        if self._selected_map_id is None:
+        map_id = source.map_id if source else self._selected_map_id
+        if map_id is None:
             self.notification.emit("error", "请先选择一份已验证的仿真场景。")
             return False
+        self._attached_source = source
+        self._live_map_id = map_id
         args = (
             self._active_workspace_id,
-            self._scenario_id,
-            self._selected_map_id,
-            self._configuration_id_for_create,
-            self._run_kind_for_create,
+            source.scenario_id if source and source.scenario_id else self._scenario_id,
+            map_id,
+            source.configuration_id if source else self._configuration_id_for_create,
+            source.run_kind if source else self._run_kind_for_create,
         )
-        if self._external_stepping_for_create:
+        external = source.external_stepping if source else self._external_stepping_for_create
+        if external:
             self._rest.create_experiment(*args, external_stepping=True)
         else:
             self._rest.create_experiment(*args)
@@ -602,10 +621,15 @@ class RunViewModel(QObject):
 
     def launch_experiment(self) -> None:
         """Create the configured experiment, then enter and start live monitoring."""
+        self._restart_source = None
         if self._status in {ExperimentStatus.COMPLETED, ExperimentStatus.FAILED}:
             self._begin_restart()
             return
-        if self._status in {ExperimentStatus.RUNNING, ExperimentStatus.PAUSED}:
+        if self._status in {
+            ExperimentStatus.READY,
+            ExperimentStatus.RUNNING,
+            ExperimentStatus.PAUSED,
+        }:
             self._restart_after_stop = self._send(
                 "experiment.stop",
                 {"reason": "SCENARIO_SWITCH"},
@@ -614,18 +638,10 @@ class RunViewModel(QObject):
         if self._status is ExperimentStatus.STOPPING:
             self._restart_after_stop = True
             return
-        if self._status in {
-            ExperimentStatus.CREATED,
-            ExperimentStatus.PREPARING,
-            ExperimentStatus.READY,
-        }:
+        if self._status in {ExperimentStatus.CREATED, ExperimentStatus.PREPARING}:
             self._restart_after_stop = True
-            self._stop_for_relaunch_when_running = True
+            self._replace_after_prepare = True
             if self._status is ExperimentStatus.CREATED:
-                self.start()
-            elif self._status is ExperimentStatus.PREPARING:
-                self._start_after_prepare = True
-            else:
                 self.start()
             return
         self._launch_after_create = True
@@ -648,10 +664,11 @@ class RunViewModel(QObject):
 
     def stop(self) -> None:
         self._restart_after_stop = False
-        self._stop_for_relaunch_when_running = False
+        self._replace_after_prepare = False
         self._send("experiment.stop", {"reason": "USER_REQUEST"})
 
     def restart(self) -> None:
+        self._restart_source = self._attached_source
         if self._status in {ExperimentStatus.RUNNING, ExperimentStatus.PAUSED}:
             self._restart_after_stop = self._send(
                 "experiment.stop",
@@ -665,6 +682,47 @@ class RunViewModel(QObject):
 
     def set_speed(self, multiplier: float) -> None:
         self._send("experiment.speed.set", {"multiplier": multiplier})
+
+    def attach_experiment(self, row: ActiveExperimentView) -> None:
+        """Resume monitoring an existing ID without recreating, starting or advancing it."""
+        if self._active_workspace_id != row.workspace_id or not row.map_id:
+            self.notification.emit("error", "实验不属于当前工作区或缺少场景，无法接回。")
+            return
+        # A previous scene's in-flight save must not relaunch and stop this attachment.
+        self._pending_run_kind = None
+        self._reset_experiment_context()
+        self._attached_source = row
+        self._live_map_id = row.map_id
+        self._set_experiment(row)
+        self.monitor_requested.emit()
+
+    def apply_experiment_update(self, view: ExperimentView) -> None:
+        """Reflect only the selected ID's REST commands in the live controls."""
+        if view.workspace_id != self._active_workspace_id:
+            return
+        if view.experiment_id == self._experiment_id:
+            if view.status != self._status:
+                self._set_status(view.status)
+                self.simulation_time_changed.emit(view.simulation_time_ms)
+        elif view.status in {ExperimentStatus.COMPLETED, ExperimentStatus.FAILED}:
+            self._rest.list_simulations(view.workspace_id)
+
+    def check_runtime_directory(self, rows: object) -> None:
+        """Drop a stale desktop connection after a backend restart, never on a failed poll."""
+        if not isinstance(rows, tuple) or self._status not in {
+            ExperimentStatus.RUNNING,
+            ExperimentStatus.PAUSED,
+            ExperimentStatus.READY,
+        }:
+            return
+        row = next((item for item in rows if item.experiment_id == self._experiment_id), None)
+        if row is not None:
+            if row.status != self._status:
+                self.apply_experiment_update(row)
+            return
+        if self._realtime_connected:
+            return
+        self._reset_experiment_context()
 
     def handle_rest_success(self, operation: str, payload: object) -> None:
         if operation == "health":
@@ -762,7 +820,12 @@ class RunViewModel(QObject):
             run_id = operation.removeprefix("simulation.network:")
             self.replay_network_changed.emit(run_id, payload)
         elif operation.startswith("simulation.replay:"):
-            self.replay_window_changed.emit(ReplayWindow.model_validate(payload))
+            if self._pending_replay != operation:
+                return
+            self._pending_replay = None
+            window = ReplayWindow.model_validate(payload)
+            if window.run_id == operation.split(":")[1]:
+                self.replay_window_changed.emit(window)
         elif operation.startswith("simulation.export:"):
             self.notification.emit("success", f"结果已导出到：{Path(str(payload)).name}")
         elif operation.startswith("map.manifest:"):
@@ -778,6 +841,9 @@ class RunViewModel(QObject):
             map_id = operation.removeprefix("map.network:")
             if map_id == self._selected_map_id:
                 self.network_changed.emit(payload)
+            if map_id == (self._live_map_id or self._selected_map_id):
+                self._displayed_live_map_id = map_id
+                self.live_network_changed.emit(payload)
         elif operation == "map.import.submit" or operation.startswith("map.import:"):
             self._handle_import_job(MapImportJob.model_validate(payload))
         elif operation == "simulation-configuration.save":
@@ -817,6 +883,8 @@ class RunViewModel(QObject):
             self._import_timer.stop()
         if operation == "experiment.create":
             self._launch_after_create = False
+            self._live_map_id = None
+            self._attached_source = None
         if operation == "simulation-configuration.save":
             self._configuration_save_inflight = None
             self._pending_run_kind = None
@@ -859,11 +927,14 @@ class RunViewModel(QObject):
                 self._set_status(self._world.status)
             if envelope.type == "command.rejected":
                 self._restart_after_stop = False
-                self._stop_for_relaunch_when_running = False
+                self._replace_after_prepare = False
                 message = (
                     envelope.payload.get("message") if isinstance(envelope.payload, dict) else None
                 )
-                self.notification.emit("error", str(message or "命令被后端拒绝。"))
+                if message == CAPACITY_MESSAGE and self._active_workspace_id is not None:
+                    self.capacity_conflict.emit()
+                else:
+                    self.notification.emit("error", str(message or "命令被后端拒绝。"))
             elif envelope.type == "error":
                 self.notification.emit("error", "后端报告实时协议错误。")
         except (ValueError, TypeError) as error:
@@ -880,20 +951,22 @@ class RunViewModel(QObject):
         self._last_snapshot_recovery_time_ms = None
         self._reset_live_metrics()
         self._set_status(view.status)
+        self.simulation_time_changed.emit(view.simulation_time_ms)
+        if self._live_map_id and self._displayed_live_map_id != self._live_map_id:
+            self._rest.get_map_network(self._live_map_id)
         self._realtime.connect_to_experiment(view.experiment_id)
 
     def _set_status(self, status: ExperimentStatus) -> None:
         self._status = status
         self.experiment_status_changed.emit(status.value)
         self._emit_controls()
-        if status is ExperimentStatus.READY and self._start_after_prepare:
+        if status is ExperimentStatus.READY and self._replace_after_prepare:
+            self._replace_after_prepare = False
+            self._start_after_prepare = False
+            self._restart_after_stop = self._send("experiment.stop", {"reason": "SCENARIO_SWITCH"})
+        elif status is ExperimentStatus.READY and self._start_after_prepare:
             self._start_after_prepare = False
             self._send("experiment.start", {})
-        if status is ExperimentStatus.RUNNING and self._stop_for_relaunch_when_running:
-            self._stop_for_relaunch_when_running = not self._send(
-                "experiment.stop",
-                {"reason": "SCENARIO_SWITCH"},
-            )
         if (
             status in {ExperimentStatus.COMPLETED, ExperimentStatus.FAILED}
             and self._restart_after_stop
@@ -907,10 +980,11 @@ class RunViewModel(QObject):
 
     def _begin_restart(self) -> None:
         self._restart_after_stop = False
-        self._stop_for_relaunch_when_running = False
+        self._replace_after_prepare = False
+        source = self._restart_source
         self._reset_experiment_context()
         self._launch_after_create = True
-        if not self.create_experiment():
+        if not self.create_experiment(source):
             self._launch_after_create = False
 
     def _reset_configuration_context(self) -> None:
@@ -1039,6 +1113,9 @@ class RunViewModel(QObject):
         self._realtime.close()
         self._realtime_connected = False
         self._experiment_id = None
+        self._attached_source = None
+        self._restart_source = None
+        self._live_map_id = None
         self.experiment_id_changed.emit("")
         self._experiment_workspace_id = None
         self._status = None
@@ -1047,7 +1124,7 @@ class RunViewModel(QObject):
         self._launch_after_create = False
         self._start_after_prepare = False
         self._restart_after_stop = False
-        self._stop_for_relaunch_when_running = False
+        self._replace_after_prepare = False
         self.experiment_status_changed.emit("NOT_CREATED")
         self.simulation_time_changed.emit(0)
         self.vehicles_changed.emit(())

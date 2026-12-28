@@ -13,11 +13,11 @@ from .http_transport import post_json
 logger = logging.getLogger(__name__)
 _BATCH_SIZE = 50
 _CRITERIA = {
-    "sumo": "Let SUMO control this vehicle when uncertain or no action is needed.",
+    "sumo": "Use the traffic engine's own control when uncertain or no action is needed.",
     "accelerate": "Request a modest acceleration for one step.",
     "decelerate": "Request a modest deceleration for one step.",
-    "left": "Request a lane change to the left, subject to SUMO safety rules.",
-    "right": "Request a lane change to the right, subject to SUMO safety rules.",
+    "left": "Request a lane change to the left, subject to the traffic engine's safety rules.",
+    "right": "Request a lane change to the right, subject to the traffic engine's safety rules.",
     "stop": "Request a stop.",
 }
 
@@ -75,14 +75,14 @@ class JevModel:
             },
         )
         if not isinstance(result, dict) or not isinstance(result.get("answers"), dict):
-            logger.warning("jev.invalid_response; falling back to SUMO")
+            logger.warning("jev.invalid_response")
             return ()
         answers = result["answers"]
         actions = []
         for index, observation in enumerate(observations):
             answer = answers.get(f"vehicle_{index}")
             if not isinstance(answer, dict) or answer.get("type") != "choice":
-                logger.warning("jev.invalid_answer; falling back to SUMO")
+                logger.warning("jev.invalid_answer")
                 continue
             choice = answer.get("choice")
             vehicle_id = observation.ego.vehicle_id
@@ -108,5 +108,5 @@ class JevModel:
             elif choice == "stop":
                 actions.append(VehicleControlRequest(vehicle_id=vehicle_id, stop_requested=True))
             elif choice != "sumo":
-                logger.warning("jev.unknown_choice; falling back to SUMO")
+                logger.warning("jev.unknown_choice")
         return tuple(actions)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from uuid import UUID
 
+from pydantic import JsonValue
+
 from trafficverse.domain.models import (
     AgentApiRecord,
     AgentApiWrite,
@@ -107,6 +109,12 @@ class WorkspaceService:
 
     async def delete_agent_api(self, workspace_id: UUID, agent_api_id: UUID) -> None:
         await self._repository.delete_agent_api(workspace_id, agent_api_id)
+
+    async def get_agent_config(self, workspace_id: UUID) -> dict[str, JsonValue] | None:
+        return await self._repository.get_agent_config(workspace_id)
+
+    async def save_agent_config(self, workspace_id: UUID, config: dict[str, JsonValue]) -> None:
+        await self._repository.save_agent_config(workspace_id, config)
 
     @staticmethod
     def _normalized(write: WorkspaceWrite) -> WorkspaceWrite:

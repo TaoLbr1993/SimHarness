@@ -28,12 +28,15 @@ from trafficverse.agent_harness.trace_models import (
 @pytest.mark.parametrize("kind", ["api", "local", "jev"])
 def test_desktop_configuration_and_backend_state_roundtrip(kind: str) -> None:
     desktop = AgentSessionConfig(
+        max_parallel_groups=2,
         bindings=(
             ControlGroup.model_validate(
                 {
                     "name": "driver",
                     "kind": kind,
                     "all_vehicles": True,
+                    "observation_radius_m": 60.5,
+                    "decision_interval_ms": 1250,
                     "model": ModelSettings(
                         base_url="http://localhost:8002/v1",
                         model_id="test",
@@ -43,7 +46,7 @@ def test_desktop_configuration_and_backend_state_roundtrip(kind: str) -> None:
                     "skills": ("human_normal",),
                 }
             ),
-        )
+        ),
     )
     backend = SessionConfig.model_validate_json(desktop.model_dump_json())
     state = SessionView(

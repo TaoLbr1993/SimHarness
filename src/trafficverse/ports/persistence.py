@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
+from pydantic import JsonValue
+
 from trafficverse.domain.enums import ExperimentStatus
 from trafficverse.domain.models import (
     AgentApiRecord,
@@ -158,3 +160,7 @@ class WorkspaceRepositoryPort(Protocol):
     async def list_agent_apis(self, workspace_id: UUID) -> tuple[AgentApiRecord, ...]: ...
 
     async def delete_agent_api(self, workspace_id: UUID, agent_api_id: UUID) -> None: ...
+
+    async def get_agent_config(self, workspace_id: UUID) -> dict[str, JsonValue] | None: ...
+
+    async def save_agent_config(self, workspace_id: UUID, config: dict[str, JsonValue]) -> None: ...

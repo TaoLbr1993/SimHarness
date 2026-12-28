@@ -16,7 +16,7 @@ from trafficverse.api.models import (
     StopExperimentRequest,
     VehicleControlRequest,
 )
-from trafficverse.domain.enums import ErrorCode
+from trafficverse.domain.enums import ErrorCode, ExperimentStatus
 from trafficverse.domain.errors import TrafficVerseError
 from trafficverse.domain.models import ControlCommand
 
@@ -55,6 +55,9 @@ class ExperimentCommandBus:
         payload: object,
     ) -> CommandOutcome:
         parsed_type = _COMMAND_TYPES.validate_python(command_type)
+        # A stale desktop can still address a previous backend's ID after a restart.
+        # Reject it before creating a worker that cannot retrieve its manager.
+        await self._runtimes.get(experiment_id)
         queue = self._queues.get(experiment_id)
         if queue is None:
             queue = asyncio.Queue(maxsize=self._queue_capacity)
@@ -74,7 +77,7 @@ class ExperimentCommandBus:
         return await result
 
     async def close(self) -> None:
-        for queue in self._queues.values():
+        for queue in tuple(self._queues.values()):
             await queue.put(None)
         if self._workers:
             await asyncio.gather(*self._workers.values(), return_exceptions=True)
@@ -110,6 +113,15 @@ class ExperimentCommandBus:
                 )
             if not queued.result.done():
                 queued.result.set_result(outcome)
+            if queue.empty() and outcome.status in {
+                ExperimentStatus.COMPLETED,
+                ExperimentStatus.FAILED,
+            }:
+                # No await between checking the queue and removing its worker. New requests
+                # for this completed ID will get their own serialized worker if needed.
+                self._queues.pop(experiment_id, None)
+                self._workers.pop(experiment_id, None)
+                return
 
     async def _apply(
         self,
@@ -128,7 +140,7 @@ class ExperimentCommandBus:
             await manager.resume()
         elif command_type == "experiment.stop":
             stop_request = StopExperimentRequest.model_validate(payload)
-            await manager.stop(stop_request.reason)
+            await self._runtimes.stop(experiment_id, stop_request.reason)
         elif command_type == "experiment.speed.set":
             speed_request = SetSpeedRequest.model_validate(payload)
             await manager.set_speed(speed_request.multiplier)

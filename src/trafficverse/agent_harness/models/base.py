@@ -8,7 +8,7 @@ from trafficverse.domain.models.observation import VehicleObservation
 
 
 class VehicleAgent(Protocol):
-    """Select actions for the assigned vehicles in the supplied SUMO snapshot."""
+    """Select actions for the assigned vehicles in the supplied traffic observations."""
 
     def decide(
         self, observations: tuple[VehicleObservation, ...]

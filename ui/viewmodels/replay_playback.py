@@ -19,6 +19,7 @@ class ReplayPlaybackViewModel(QObject):
         super().__init__(parent)
         self._run_id: str | None = None
         self._frames: list[ReplayFrame] = []
+        self._origin: ReplayWindow | None = None
         self._sequences: set[int] = set()
         self._index = 0
         self._speed = 1.0
@@ -41,12 +42,21 @@ class ReplayPlaybackViewModel(QObject):
         first_window = self._run_id != window.run_id
         if first_window:
             self._timer.stop()
+            self._origin = window
             self._run_id = window.run_id
             self._frames = []
             self._sequences.clear()
             self._index = 0
             self._state = "PAUSED"
+        elif self._index:
+            # Keep the initial page for restart, the displayed frame and lookahead.
+            # Consumed pages must not accumulate for the entire recording.
+            self._frames = self._frames[self._index :]
+            self._sequences = {frame.sequence for frame in self._frames}
+            self._index = 0
         for frame in window.frames:
+            if not first_window and self._frames and frame.sequence < self._frames[0].sequence:
+                continue
             if frame.sequence not in self._sequences:
                 self._frames.append(frame)
                 self._sequences.add(frame.sequence)
@@ -77,18 +87,16 @@ class ReplayPlaybackViewModel(QObject):
         self.state_changed.emit(self._state)
 
     def restart(self) -> None:
-        if not self._frames:
+        if self._origin is None or not self._frames:
             return
-        self._timer.stop()
-        self._index = 0
-        self._state = "PAUSED"
-        self.frame_changed.emit(self._frames[0])
-        self.state_changed.emit(self._state)
+        self._run_id = None
+        self.load_window(self._origin)
 
     def exit(self) -> None:
         run_id = self._run_id
         self._timer.stop()
         self._run_id = None
+        self._origin = None
         self._frames = []
         self._sequences.clear()
         self._index = 0

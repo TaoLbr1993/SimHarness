@@ -1,0 +1,8 @@
+{
+  "apiVersion": "trafficverse/v1",
+  "kind": "SumoScenarioPackage",
+  "spec": {
+    "name": "路口排队与放行",
+    "trafficDemandMode": "scripted"
+  }
+}

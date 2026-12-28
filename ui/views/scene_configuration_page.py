@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QScrollArea,
+    QSizePolicy,
     QStyle,
     QStyleOptionSpinBox,
     QTextEdit,
@@ -163,6 +164,7 @@ class SceneConfigurationPage(QWidget):
     configuration_save_requested = Signal(object)
     generation_page_requested = Signal()
     refresh_requested = Signal()
+    active_experiments_requested = Signal()
 
     def __init__(
         self,
@@ -194,7 +196,8 @@ class SceneConfigurationPage(QWidget):
         layout = QVBoxLayout(body)
         layout.setContentsMargins(PAGE_CONTENT_MARGIN + 14, 16, PAGE_CONTENT_MARGIN + 14, 20)
         layout.setSpacing(24)
-        layout.addWidget(self._scene_information())
+        if not self._traffic_mode:
+            layout.addWidget(self._scene_information())
         layout.addLayout(self._configuration_columns(), 1)
         scroll.setWidget(body)
         root.addWidget(scroll, 1)
@@ -204,6 +207,11 @@ class SceneConfigurationPage(QWidget):
         widget.setObjectName("simulationHeaderActions")
         row = QHBoxLayout(widget)
         row.setContentsMargins(0, 0, 0, 0)
+        self.active_experiments_button = QPushButton("活动实验")
+        self.active_experiments_button.setObjectName("activeExperimentsButton")
+        self.active_experiments_button.setToolTip("查看、接回、暂停或结束当前后端的实验。")
+        self.active_experiments_button.clicked.connect(self.active_experiments_requested)
+        row.addWidget(self.active_experiments_button)
         self.external_stepping = QCheckBox("等待外部 Agent 控制")
         self.external_stepping.setObjectName("externalSteppingCheckBox")
         row.addWidget(self.external_stepping)
@@ -278,19 +286,27 @@ class SceneConfigurationPage(QWidget):
         self.map_combo = QComboBox()
         self.map_combo.setProperty("literalItems", True)
         self.map_combo.setObjectName("simulationMapCombo")
+        self.map_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
         self.map_combo.setMinimumContentsLength(24)
         self.map_combo.currentIndexChanged.connect(self._select_map)
         layout.addWidget(self.map_combo)
         layout.addWidget(QLabel("仿真引擎"))
         layout.addWidget(self.engine_combo)
 
-        self.map_widget = MapLibreDeckMapWidget(load_page=self._load_web_map)
+        self.map_widget = MapLibreDeckMapWidget(
+            load_page=self._load_web_map, fit_preview_on_resize=True
+        )
         self.map_widget.setObjectName("simulationMapPreview")
+        # The loaded WebEngine page suggests 480px even when the form has less room.
+        self.map_widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.map_widget.setMinimumHeight(410)
         layout.addWidget(self.map_widget, 1)
 
         self.map_preview_status = QLabel("选择地图资源后加载标准路网预览")
         self.map_preview_status.setObjectName("simulationMapStatus")
+        self.map_preview_status.setWordWrap(True)
         layout.addWidget(self.map_preview_status)
         return section
 
@@ -300,6 +316,9 @@ class SceneConfigurationPage(QWidget):
         layout = QVBoxLayout(section)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
+        if self._traffic_mode:
+            # With no automation editor, keep the map and all run controls above the fold.
+            layout.addWidget(self._scene_information())
         automation = self._automation_configuration()
         self.automation_section = automation
         if self._traffic_mode:
@@ -313,9 +332,9 @@ class SceneConfigurationPage(QWidget):
         self.generated_summary.setTextFormat(Qt.TextFormat.PlainText)
         self.generated_summary.hide()
         layout.addWidget(self.generated_summary)
-        layout.addStretch(1)
         layout.addWidget(self._simulation_parameters())
         layout.addLayout(self._footer_actions())
+        layout.addStretch(1)
         return section
 
     def _automation_configuration(self) -> QFrame:

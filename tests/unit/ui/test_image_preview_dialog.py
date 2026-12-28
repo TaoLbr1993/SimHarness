@@ -171,6 +171,37 @@ def test_language_switch_preserves_image_zoom_and_pan() -> None:
     dialog.close()
 
 
+def test_zoomed_viewport_stays_fixed_with_wrapped_hint_and_hi_dpi_language_variant() -> None:
+    app = _application()
+    dialog = ImagePreviewDialog(_pixmap(), language="zh")
+    font = dialog.hint.font()
+    font.setPointSize(24)
+    dialog.hint.setFont(font)
+    dialog.resize(480, 600)
+    dialog.show()
+    app.processEvents()
+    dialog.original_button.click()
+    dialog.zoom_in_button.click()
+    app.processEvents()
+    view = dialog.image_view
+    view.horizontalScrollBar().setValue(302)
+    view.verticalScrollBar().setValue(197)
+    viewport = view.viewport().size()
+    transform = view.viewportTransform()
+    replacement = _pixmap()
+    replacement.setDevicePixelRatio(2.0)
+    replacement.fill(QColor("coral"))
+    assert dialog.set_pixmap(replacement)
+    for locale in ("en", "zh", "en"):
+        dialog.set_language(locale)
+        app.processEvents()
+        assert dialog.hint.height() >= dialog.hint.heightForWidth(dialog.hint.width())
+        assert view.viewport().size() == viewport
+        assert view.viewportTransform() == transform
+        assert dialog.zoom_factor == pytest.approx(1.25)
+    dialog.close()
+
+
 def test_missing_image_language_switch_keeps_actions_disabled() -> None:
     _application()
     dialog = ImagePreviewDialog(QPixmap(), language="zh")

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<routes>
+    <vType id="car" vClass="passenger" length="4.8" width="1.8" minGap="2" tau="1.05"
+           accel="2.6" decel="4.5" maxSpeed="19.44" speedFactor="1" speedDev="0" sigma="0"
+           lcSpeedGain="0" lcKeepRight="0" lcCooperative="0" />
+    <vType id="pace" vClass="passenger" length="4.8" width="1.8" minGap="2" tau="1.05"
+           accel="2.6" decel="4.5" maxSpeed="16.67" speedFactor="1" speedDev="0" sigma="0"
+           lcSpeedGain="0" lcKeepRight="0" lcCooperative="0" />
+    <route id="eastbound" edges="bend" />
+    <!-- No built-in braking. Compare the native run with a timed speed request for lead. -->
+    <vehicle id="lead" type="pace" route="eastbound" depart="0" departLane="0" departPos="135" departSpeed="16.67" />
+    <vehicle id="ego" type="car" route="eastbound" depart="0" departLane="0" departPos="100" departSpeed="16.67" />
+    <vehicle id="trail" type="car" route="eastbound" depart="0" departLane="0" departPos="65" departSpeed="16.67" />
+    <vehicle id="tail" type="car" route="eastbound" depart="0" departLane="0" departPos="30" departSpeed="16.67" />
+    <vehicle id="swift" type="car" route="eastbound" depart="0" departLane="1" departPos="175" departSpeed="19.44" />
+    <vehicle id="courier" type="car" route="eastbound" depart="0" departLane="1" departPos="51" departSpeed="19.44" />
+</routes>

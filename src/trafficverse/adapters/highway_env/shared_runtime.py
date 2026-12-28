@@ -10,30 +10,11 @@ from trafficverse.config.models import HighwayEnvConfig
 from trafficverse.domain.models.shared_scene import SceneVehicle
 
 from .merge_guard import SharedMergeGuard
+from .shared_lane import ProjectionCache, make_lane
 
 # Untyped third-party SDK boundary; none of these objects leave the adapter.
 road_sdk: Any = importlib.import_module("highway_env.road.road")
-lane_sdk: Any = importlib.import_module("highway_env.road.lane")
 np: Any = importlib.import_module("numpy")
-
-
-def _make_lane(points: Any, width_m: float, speed_mps: float) -> Any:
-    coordinates = np.asarray([(x, -y) for x, y in points])
-    direction = coordinates[-1] - coordinates[0]
-    length = float(np.linalg.norm(direction))
-    if length <= 0:
-        raise ValueError("shared lane must have positive length")
-    relative = coordinates - coordinates[0]
-    longitudinal = relative @ (direction / length)
-    lateral = relative @ np.asarray([-direction[1], direction[0]]) / length
-    if np.all(np.abs(lateral) < 1e-6) and np.all(np.diff(longitudinal) >= 0):
-        lane = lane_sdk.StraightLane(
-            coordinates[0], coordinates[-1], width=width_m, speed_limit=speed_mps
-        )
-    else:
-        lane = lane_sdk.PolyLaneFixedWidth(coordinates, width=width_m, speed_limit=speed_mps)
-    lane.source_points = coordinates
-    return lane
 
 
 class SharedRoadNetwork(road_sdk.RoadNetwork):  # type: ignore[misc]
@@ -117,8 +98,10 @@ class SharedHighwayRuntime:
         self.finished_stops: set[tuple[str, int]] = set()
         self.lane_ids: dict[Any, str] = {}
         self.lane_indices: dict[str, Any] = {}
+        self.lane_edge_ids = {lane.lane_id: lane.edge_id for lane in self.scene.lanes}
         self.collision_ids: set[str] = set()
         self.signal_connections: list[Any] = []
+        self._projections: ProjectionCache = {}
         network = SharedRoadNetwork()
         network.transitions = {}
         network.connector_targets = {}
@@ -143,7 +126,9 @@ class SharedHighwayRuntime:
             for number, lane in enumerate(selected):
                 key = (edge + ":in", edge + ":out", number)
                 network.add_lane(
-                    key[0], key[1], _make_lane(lane.points, lane.width_m, lane.speed_mps)
+                    key[0],
+                    key[1],
+                    make_lane(lane.points, lane.width_m, lane.speed_mps, self._projections),
                 )
                 self.lane_indices[lane.lane_id] = key
                 self.lane_ids[key] = lane.lane_id
@@ -168,13 +153,14 @@ class SharedHighwayRuntime:
                 distinct.append((x + 0.02, y))
             network.add_lane(
                 *pair,
-                _make_lane(
+                make_lane(
                     distinct,
                     lanes[connection.source_lane].width_m,
                     min(
                         lanes[connection.source_lane].speed_mps,
                         lanes[connection.target_lane].speed_mps,
                     ),
+                    self._projections,
                 ),
             )
             self.lane_ids[key] = connection.via_lane or f"connector:{number}:{pair}"
@@ -337,7 +323,10 @@ class SharedHighwayRuntime:
                     if source != vehicle.lane_index or signal not in states:
                         continue
                     route = vehicle.route or []
-                    if len(route) > 1 and route[1][:2] != pair:
+                    # Near the stop line HighwayEnv may already have popped the
+                    # approach from the route while the vehicle is still on it.
+                    # Keep enforcing this connector's light in either position.
+                    if len(route) > 1 and pair not in (route[0][:2], route[1][:2]):
                         continue
                     state = states[signal][0]
                     if index < len(state) and state[index] in "rRyY":
@@ -362,6 +351,9 @@ class SharedHighwayRuntime:
                     vehicle.speed = 0.0
                     vehicle.action = {"steering": 0.0, "acceleration": 0.0}
             self._merge_guard.apply(self.road.vehicles, self._limit_at, dt)
+            # Positions change here. Post-step queries can share the next
+            # decision pass until this same boundary on the following tick.
+            self._projections.clear()
             self.road.step(dt)
             self.ticks += 1
             self.time = self.ticks / self.config.simulation_frequency
@@ -383,5 +375,6 @@ class SharedHighwayRuntime:
         return None, 0.0, False, self.time * 1000 >= self.config.duration_ms, {}
 
     def close(self) -> None:
+        self._projections.clear()
         self.road.vehicles.clear()
         self.vehicles.clear()

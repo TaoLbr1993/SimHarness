@@ -54,6 +54,10 @@ class VehicleInputPreview(BaseModel):
     lane_id: str
     radius_m: float
     nearby_count: int
+    lane_speed_limit_mps: float | None = None
+    leader_id: str | None = None
+    follower_id: str | None = None
+    destination_edge_id: str | None = None
     nearby: tuple[NearbyInputPreview, ...] = ()
     memory_steps: int | None = None
     recent_memory: tuple[MemoryInputPreview, ...] = ()

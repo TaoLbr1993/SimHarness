@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
+import shutil
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -13,17 +17,25 @@ from trafficverse.adapters.highway_env.adapter import HighwayTrafficEngineAdapte
 from trafficverse.adapters.messaging import FrameBroker, ParquetReplayDataLogger
 from trafficverse.adapters.persistence import (
     FileSimulationHistoryStore,
+    FileWorkspaceRepository,
     InMemoryExperimentRepository,
     InMemoryWorkspaceRepository,
     RunMetadataExperimentRepository,
 )
+from trafficverse.adapters.persistence.decision_archive import FileDecisionArchiveStore
+from trafficverse.adapters.persistence.lab_store import FileLabStore, lab_directory
+from trafficverse.adapters.persistence.replay_moments import FileReplayMomentStore
 from trafficverse.adapters.sumo import SumoTrafficEngineAdapter
 from trafficverse.agent_harness.sessions import AgentSessionService
 from trafficverse.api import ApiDependencies, RuntimeDirectory, create_app
 from trafficverse.api.command_bus import ExperimentCommandBus
+from trafficverse.api.lab_page import LabPage
 from trafficverse.api.map_catalog import MapCatalog
 from trafficverse.api.models import ReadinessComponent
+from trafficverse.application.decision_archive import DecisionArchiveService
 from trafficverse.application.experiment_registry import ExperimentRegistry
+from trafficverse.application.lab_service import StrategyLab
+from trafficverse.application.replay_moments import ReplayMomentService
 from trafficverse.application.simulation_configuration_service import (
     SimulationConfigurationService,
 )
@@ -31,13 +43,21 @@ from trafficverse.application.simulation_history_service import SimulationHistor
 from trafficverse.application.simulation_manager import SimulationManager
 from trafficverse.application.simulation_runner import SimulationRunner
 from trafficverse.application.workspace_service import WorkspaceService
+from trafficverse.config.lab import load_lab_spec
 from trafficverse.config.loader import load_scenario, validate_map_manifest
 from trafficverse.config.models import MapManifest, ScenarioConfig
 from trafficverse.controllers import controller_for_sumo_package
-from trafficverse.domain.enums import ComponentStatus, ExperimentStatus, RequirementMode
-from trafficverse.domain.models import SimulationRunInput
+from trafficverse.domain.enums import (
+    ComponentStatus,
+    ExperimentStatus,
+    RequirementMode,
+    SimulationRunKind,
+)
+from trafficverse.domain.models import SimulationConfigurationDraft, SimulationRunInput
+from trafficverse.domain.models.strategy_lab import LabSpec
 from trafficverse.maps.engine_configuration import EngineConfigurationStore
 from trafficverse.maps.highway import HighwayScenario, load_highway_scenario
+from trafficverse.maps.sumo_display import sumo_display_geojson
 from trafficverse.maps.sumo_package import (
     SumoScenarioPackage,
     load_sumo_package,
@@ -50,6 +70,7 @@ from trafficverse.ports import (
     ExperimentRepositoryPort,
     TrafficEnginePort,
 )
+from trafficverse.ports.strategy_lab import LabStepPort
 from trafficverse.roi import CoordinateTransformer, RoiDefinition, RoiSynchronizer
 from trafficverse.roi.signal_synchronizer import SignalSynchronizer
 
@@ -399,6 +420,94 @@ class CoreRuntimeFactory:
         self._engine_names.clear()
 
 
+class LabRuntime:
+    """Assemble a private run directory, manager and broker for each comparison arm."""
+
+    def __init__(self, repository_root: Path, scenario: ScenarioConfig) -> None:
+        self._root = repository_root
+        self._scenario = _with_packaged_sumo(scenario)
+
+    def _catalog(self, spec: LabSpec) -> MapCatalog:
+        directory = self._root / "configs/maps" / spec.scene
+        return MapCatalog(
+            (directory,),
+            package_root=directory,
+            artifact_root=self._root / "artifacts/maps",
+        )
+
+    def network(self, spec: LabSpec) -> dict[str, object]:
+        package = self._catalog(spec).sumo_package(spec.scene)
+        if package is None:
+            raise ValueError(f"unavailable comparison map: {spec.scene}")
+        return sumo_display_geojson(package.network_path)
+
+    @asynccontextmanager
+    async def open(self, spec: LabSpec, experiment_id: UUID) -> AsyncIterator[LabStepPort]:
+        async with lab_directory() as root:
+            maps = self._catalog(spec)
+            factory = CoreRuntimeFactory(
+                self._scenario,
+                self._root,
+                FrameBroker(),
+                maps,
+                root / "sumo",
+            )
+            try:
+                storage = EngineConfigurationStore(
+                    highway_resolver=maps.highway_package,
+                    highway_network=_highway_network,
+                    package_resolver=maps.sumo_package,
+                    configuration_root=root / "config",
+                    simulation_artifact_root=root / "runs",
+                    test_artifact_root=root / "tests",
+                )
+                draft = SimulationConfigurationDraft(
+                    workspace_id=uuid4(),
+                    scenario_id=uuid4(),
+                    scene_name=spec.scene,
+                    map_id=spec.scene,
+                    duration_ms=spec.duration_ms,
+                    engine=spec.engine,
+                    automation_demands=(),
+                )
+                snapshot = storage.save(draft)
+                run_input = storage.prepare_run(
+                    snapshot.configuration_id,
+                    SimulationRunKind.TEST,
+                    draft.workspace_id,
+                    draft.scenario_id,
+                    spec.scene,
+                )
+                manager = await factory.create(
+                    experiment_id, draft.scenario_id, spec.scene, run_input
+                )
+                manager.enable_external_stepping()
+                await manager.prepare(experiment_id)
+                await manager.start()
+                yield manager
+            finally:
+                try:
+                    await factory.close()
+                finally:
+                    await maps.close()
+
+
+def _with_packaged_sumo(scenario: ScenarioConfig) -> ScenarioConfig:
+    """Find the optional Python distribution without changing the server's process PATH."""
+    if scenario.sumo.binary == "sumo" and shutil.which("sumo") is None:
+        package = importlib.util.find_spec("sumo")
+        if package and package.submodule_search_locations:
+            for location in package.submodule_search_locations:
+                binary = shutil.which("sumo", path=str(Path(location) / "bin"))
+                if binary:
+                    return scenario.model_copy(
+                        update={
+                            "sumo": scenario.sumo.model_copy(update={"binary": binary}),
+                        }
+                    )
+    return scenario
+
+
 def build_core_api(
     scenario_path: Path,
     *,
@@ -409,6 +518,8 @@ def build_core_api(
     configuration_root: Path | None = None,
     simulation_artifact_root: Path | None = None,
     test_artifact_root: Path | None = None,
+    workspace_catalog_path: Path | None = None,
+    ephemeral_workspaces: bool = False,
 ) -> FastAPI:
     scenario = load_scenario(scenario_path)
     if carla_mode is not None:
@@ -456,13 +567,25 @@ def build_core_api(
         test_artifact_root=test_artifact_root or repository_root / "artifacts/tests",
     )
     runtimes = RuntimeDirectory(factory.create)
+    lab_config = repository_root / "configs/lab.yaml"
+    artifacts = (simulation_artifact_root or repository_root / "artifacts/simulations").parent
     dependencies = ApiDependencies(
         runtimes=runtimes,
         maps=maps,
         commands=ExperimentCommandBus(runtimes),
         broker=broker,
         readiness=factory.readiness,
-        workspaces=WorkspaceService(InMemoryWorkspaceRepository()),
+        workspaces=WorkspaceService(
+            InMemoryWorkspaceRepository()
+            if ephemeral_workspaces
+            else FileWorkspaceRepository(
+                workspace_catalog_path
+                or (
+                    (simulation_artifact_root or repository_root / "artifacts/simulations").parent
+                    / "workspaces/catalog.json"
+                )
+            )
+        ),
         configurations=SimulationConfigurationService(configuration_storage),
         histories=SimulationHistoryService(
             FileSimulationHistoryStore(
@@ -470,6 +593,25 @@ def build_core_api(
             )
         ),
         shutdown=factory.close,
+        replay_moments=ReplayMomentService(
+            FileReplayMomentStore(
+                simulation_artifact_root or repository_root / "artifacts/simulations"
+            )
+        ),
+        decision_archive=DecisionArchiveService(
+            FileDecisionArchiveStore(
+                simulation_artifact_root or repository_root / "artifacts/simulations",
+                artifacts / "agent-sessions",
+            )
+        ),
+        lab=StrategyLab(
+            load_lab_spec(lab_config),
+            LabRuntime(repository_root, resolved),
+            FileLabStore(artifacts / "lab"),
+            LabPage(repository_root / "ui/web/lab"),
+        )
+        if lab_config.is_file()
+        else None,
         agent_sessions=AgentSessionService(
             runtimes,
             history_root=(

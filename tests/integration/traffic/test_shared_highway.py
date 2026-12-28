@@ -41,6 +41,22 @@ def test_existing_scene_keeps_ids_and_accepts_event_controls(path: Path) -> None
             assert vehicle.vehicle_id in specs
             assert vehicle.route_id == specs[vehicle.vehicle_id].route_id
             assert vehicle.lane_id in {lane.lane_id for lane in scene.lanes}
+            road = first.vehicle_road_context[vehicle.vehicle_id]
+            lane = next(lane for lane in scene.lanes if lane.lane_id == vehicle.lane_id)
+            assert road.road_id == lane.edge_id
+            assert road.lane_speed_limit_mps == lane.speed_mps
+            assert road.destination_edge_id == specs[vehicle.vehicle_id].edges[-1]
+            assert road.vehicle_length_m is not None and road.vehicle_length_m > 0
+            assert road.lane_center_position_m is not None
+            edge, index_text = lane.lane_id.rsplit("_", 1)
+            index = int(index_text)
+            lane_ids = {item.lane_id for item in scene.lanes}
+            left, right = f"{edge}_{index + 1}", f"{edge}_{index - 1}"
+            if edge.startswith(":"):
+                assert road.left_lane_id is None and road.right_lane_id is None
+            else:
+                assert road.left_lane_id == (left if left in lane_ids else None)
+                assert road.right_lane_id == (right if right in lane_ids else None)
         controller = controller_for_sumo_package(package.package_id)
         commands = controller.step(first, 0.1) if controller is not None else {}
         assert adapter.apply_step_controls(commands) == ()

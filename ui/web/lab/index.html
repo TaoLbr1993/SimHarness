@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='8' fill='%230e151d'/%3E%3Cpath d='M5 29C4 21 9 16 17 14S31 8 30 4M15 32C14 26 17 24 23 22S33 16 34 12' stroke='%236be4bf' stroke-width='3' fill='none'/%3E%3C/svg%3E">
+<title>SimHarness · Strategy Lab</title>
+<style><!--lab:css--></style>
+</head>
+<body data-view="">
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 36 36" width="32" height="32" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 29C4 21 9 16 17 14S31 8 30 4M15 32C14 26 17 24 23 22S33 16 34 12"/>
+      <path d="M3 19C5 12 9 8 17 6L23 4M24 32L32 27" opacity=".55"/>
+    </svg>
+    <strong>SimHarness</strong><span class="slash">/</span><span data-t="lab"></span>
+  </div>
+  <nav>
+    <button id="language" class="quiet"></button>
+    <button id="methods" class="quiet" data-icon="info" data-t="methods"></button>
+    <button id="history" class="quiet online" data-icon="history" data-t="history"></button>
+    <button id="insights" class="has-data" data-icon="wave" data-t="insights"></button>
+    <button id="export" class="has-data" data-icon="download" data-t="export"></button>
+    <button id="new" class="primary online" data-icon="plus" data-t="new"></button>
+  </nav>
+</header>
+<div id="status" role="status" hidden>
+  <span class="spinner"></span><strong id="stage"></strong><span id="percent"></span>
+  <progress id="progress" max="1"></progress><button id="cancel" data-t="cancel"></button>
+</div>
+<section id="armProgress" hidden></section>
+<aside id="alert" role="alert" hidden><span id="errorText"></span><button id="retry" data-t="reload"></button></aside>
+<main id="lab" hidden>
+  <section class="summary">
+    <div><h1 id="scene"></h1><p id="subtitle"></p></div>
+    <div class="metadata">
+      <span id="engine"></span><span id="sensing"></span><span id="cadence"></span>
+      <span id="prefix"></span>
+    </div>
+  </section>
+  <div class="grid">
+    <article class="screen">
+      <div class="world">
+        <canvas id="road"></canvas>
+        <div class="worldTop">
+          <div class="live"><i></i><span id="activeName"></span><span class="dim">/</span> ego</div>
+          <div class="segments" id="cameras">
+            <button data-camera="follow" data-t="followView"></button>
+            <button data-camera="compare" data-t="compareView"></button>
+            <button data-camera="all" data-t="mapView"></button>
+          </div>
+        </div>
+        <div id="hud">
+          <div class="speed"><b id="speed"></b><span>km/h</span></div>
+          <div><strong id="accel"></strong><span>m/s²</span></div>
+          <div><strong id="gap"></strong><span data-t="gapMeters"></span></div>
+        </div>
+        <div id="mapOptions">
+          <button id="sense" data-icon="radar" data-t="radar" aria-pressed="true"></button>
+          <button id="zoomOut" aria-label="Zoom out" data-icon="minus"></button>
+          <button id="zoomIn" aria-label="Zoom in" data-icon="plus"></button>
+        </div>
+      </div>
+      <div class="playbar">
+        <button id="play" class="round"></button>
+        <button id="back" class="quiet step" data-icon="back"></button>
+        <button id="next" class="quiet step" data-icon="next"></button>
+        <div class="clock"><b id="time"></b><span id="endTime"></span></div>
+        <input id="seek" type="range" min="0" value="0">
+        <button id="rate">1×</button>
+        <button id="fork" class="online" data-icon="fork" data-t="fork"></button>
+      </div>
+    </article>
+    <article class="scorecard">
+      <div class="title"><h2 data-t="comparison"></h2><button class="quiet more" id="fullMetrics" data-icon="expand" data-t="allMetrics"></button></div>
+      <div id="leaderboard"></div>
+      <div id="takeaway"></div>
+    </article>
+    <article class="timeline">
+      <div class="title">
+        <h2 data-t="traces"></h2>
+        <div class="segments" id="metrics">
+          <button data-metric="speed_mps" data-t="speed"></button>
+          <button data-metric="gap_m" data-t="gap"></button>
+          <button data-metric="acceleration_mps2" data-t="accel"></button>
+          <button data-metric="ttc_s">TTC</button>
+        </div>
+      </div>
+      <div id="legend"></div>
+      <div class="plot"><canvas id="chart"></canvas></div>
+      <div class="events"><button class="quiet more" id="showEvents" data-icon="markers" data-t="events"></button><div id="jumps"></div></div>
+    </article>
+    <article class="inspector">
+      <div class="title"><h2 data-t="inspector"></h2><span id="sequence" class="mono"></span></div>
+      <div id="decision"><span class="reason"></span><span id="decisionTime" class="mono"></span></div>
+      <p id="explain"></p>
+      <dl id="details"></dl>
+      <div id="neighbors"></div>
+    </article>
+  </div>
+</main>
+<section id="empty" hidden>
+  <div class="kicker">SIMHARNESS &nbsp; / &nbsp; STRATEGY LAB</div>
+  <h1 data-t="welcome"></h1>
+  <p data-t="intro"></p>
+  <div id="presets"></div>
+  <p class="fine" data-t="isolated"></p>
+</section>
+<dialog id="dialog">
+  <div class="dialogHead"><h2 id="modalTitle"></h2><button class="quiet" data-icon="close" id="close" aria-label="Close"></button></div>
+  <div id="modalBody"></div>
+</dialog>
+<template id="configTemplate">
+  <form id="config">
+    <div class="configLayout">
+    <section class="conditions">
+    <h3 data-t="conditions"></h3>
+    <div class="controls">
+      <label class="wide"><span data-t="scene"></span><select name="scene"></select></label>
+      <label><span data-t="engine"></span><select name="engine"><option value="sumo">SUMO</option><option value="highway">HighwayEnv</option></select></label>
+      <label><span data-t="duration"></span><input name="duration" type="number" step=".05" min="1" max="40" required></label>
+      <label><span data-t="branch"></span><input name="branch" type="number" step=".05" min="0" max="39.9" required></label>
+      <label><span data-t="radius"></span><input name="radius" type="number" min="5" max="300" required></label>
+      <label><span data-t="interval"></span><input name="interval" type="number" min="50" max="2000" step="50" required></label>
+    </div>
+    <label class="enable"><input name="pulse" type="checkbox"><strong data-t="brake"></strong></label>
+    <fieldset id="disturbance" class="controls">
+      <label><span data-t="startTime"></span><input name="start" type="number" step=".05" min=".05" max="39.95" required></label>
+      <label><span data-t="endTime"></span><input name="end" type="number" step=".05" min=".1" max="40" required></label>
+      <label><span data-t="target"></span><input name="target" type="number" min="0" max="35" step=".1" required></label>
+    </fieldset>
+    <p class="fine" id="configNote"></p>
+    <p class="fine" data-t="isolated"></p>
+    </section>
+    <fieldset class="roster">
+      <legend data-t="drivers"></legend>
+      <div class="policyTools">
+        <button type="button" id="recommended"></button>
+        <button type="button" id="classic" data-t="classicPack"></button>
+        <button type="button" id="clearDrivers" class="quiet" data-t="clearDrivers"></button>
+        <output id="policyCount" aria-live="polite"></output>
+      </div>
+      <div id="checks"></div>
+    </fieldset>
+    </div>
+    <footer>
+      <button type="button" class="quiet" id="defaults" data-t="reset"></button>
+      <span class="fine" id="selectionNote" role="status"></span>
+      <span id="invalid" role="alert"></span>
+      <button type="submit" class="primary" data-icon="play" data-t="start"></button>
+    </footer>
+  </form>
+</template>
+<script type="application/json" id="policiesJSON">{{policies}}</script>
+<script type="application/json" id="defaultsJSON">{{defaults}}</script>
+<script type="application/json" id="reportJSON">{{report}}</script>
+<script>
+"use strict";
+/*lab:script*/
+</script>
+</body>
+</html>

@@ -33,10 +33,13 @@ from ui.models import (
     WorkspaceOverview,
     WorkspaceSummary,
 )
+from ui.models.protocol import ActiveExperimentView
 from ui.scene_language import Language
 from ui.viewmodels import ReplayPlaybackViewModel, RunViewModel
+from ui.viewmodels.active_experiments import ActiveExperimentsViewModel
 from ui.viewmodels.agent_connection import AgentConnectionViewModel
 from ui.viewmodels.agent_decisions import AgentDecisionsViewModel
+from ui.views.active_experiments_dialog import ActiveExperimentsDialog, confirm_replacement
 from ui.views.agent_asset_page import AgentAssetPage
 from ui.views.agent_connection_page import AgentConnectionPage
 from ui.views.data_replay_page import DataReplayPage
@@ -47,6 +50,7 @@ from ui.views.navigation import NavigationRail, WorkspaceNavigationRail
 from ui.views.project_detail_page import ProjectDetailPage
 from ui.views.scene_configuration_page import SceneConfigurationPage
 from ui.views.scene_generation_page import SceneGenerationPage
+from ui.views.strategy_lab_page import StrategyLabPage
 from ui.views.system_settings_page import SystemSettingsPage
 from ui.views.theme import DEFAULT_THEME, ThemeMode, configure_application_font, load_stylesheet
 from ui.views.traffic_scene_page import TrafficScenePage
@@ -106,12 +110,18 @@ class MainWindow(QMainWindow):
         self.scene_page = SceneConfigurationPage(
             load_web_map=load_web_map, traffic_mode=traffic_mode
         )
+        active = ActiveExperimentsViewModel(RestApiClient(viewmodel.api_url, self), self)
+        self.active_experiments = ActiveExperimentsDialog(active, self)
+        active.updated.connect(viewmodel.apply_experiment_update)
+        active.rows_changed.connect(viewmodel.check_runtime_directory)
+        active.attached.connect(self._attach_active_experiment)
         self.generation_page = SceneGenerationPage(
             traffic_mode=traffic_mode, language=scene_language
         )
         self._generation_mode = "traffic" if traffic_mode else "autonomy"
         self.experiments_page = ExperimentManagementPage()
-        self.replay_page = DataReplayPage()
+        self.replay_page = DataReplayPage(api_url=viewmodel.api_url)
+        self.lab_page = StrategyLabPage(viewmodel.api_url, enabled=load_web_map)
         self.traffic_scenes_page = TrafficScenePage(load_web_map=load_web_map)
         self.maps_page = MapAssetPage(load_web_map=load_web_map)
         self.agents_page = AgentAssetPage(traffic_mode=traffic_mode)
@@ -139,6 +149,7 @@ class MainWindow(QMainWindow):
             "maps": self.maps_page,
             "agents": self.agents_page,
             "agent_connection": self.agent_connection_page,
+            "lab": self.lab_page,
             "settings": self.settings_page,
         }
         for page in self._pages.values():
@@ -188,6 +199,7 @@ class MainWindow(QMainWindow):
         connection.config_loaded.connect(page.set_configuration)
         connection.message_changed.connect(page.message.setText)
         connection.busy_changed.connect(page.set_busy)
+        connection.workspace_state_changed.connect(page.set_workspace_state)
         decisions = self.agent_decisions_viewmodel
         connection.view_changed.connect(decisions.set_session)
         decisions.page_changed.connect(page.decisions.set_page)
@@ -227,6 +239,7 @@ class MainWindow(QMainWindow):
         )
         self.replay_page.back_requested.connect(lambda: self._show_page("project"))
         self.replay_page.playback_requested.connect(self._open_replay)
+        self.replay_page.moment_requested.connect(self._seek_replay)
         self.replay_page.export_requested.connect(self._export_replay)
         self.live_page.start_requested.connect(self._start_or_play)
         self.live_page.pause_requested.connect(self._pause_live_or_replay)
@@ -235,6 +248,8 @@ class MainWindow(QMainWindow):
         self.live_page.restart_requested.connect(self._restart_live_or_replay)
         self.live_page.speed_changed.connect(self._set_live_or_replay_speed)
         self.scene_page.map_selected.connect(vm.select_map)
+        self.scene_page.active_experiments_requested.connect(self._open_active_experiments)
+        vm.capacity_conflict.connect(lambda: self._open_active_experiments(True))
         self.scene_page.configuration_save_requested.connect(vm.save_configuration)
         self.scene_page.generation_page_requested.connect(self._open_scene_generator)
         self.generation_page.generation_requested.connect(
@@ -283,7 +298,7 @@ class MainWindow(QMainWindow):
         vm.map_manifest_changed.connect(self.maps_page.set_manifest)
         vm.asset_network_changed.connect(self.maps_page.set_preview_network)
         vm.asset_network_changed.connect(self.traffic_scenes_page.set_preview_network)
-        vm.network_changed.connect(self._set_live_network)
+        vm.live_network_changed.connect(self._set_live_network)
         vm.network_changed.connect(self.scene_page.set_preview_network)
         vm.network_changed.connect(self.workspace_page.set_preview_network)
         vm.vehicles_changed.connect(self._set_vehicles)
@@ -350,6 +365,8 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _show_replay(self, record_id: str) -> None:
+        if self._replay_viewmodel.active:
+            self._replay_viewmodel.exit()
         self.page_stack.setCurrentWidget(self.replay_page)
         self.navigation.set_active("replay")
         self.navigation.set_history_selection(record_id)
@@ -389,23 +406,33 @@ class MainWindow(QMainWindow):
         if not isinstance(value, ReplayWindow):
             return
         first_window = self._replay_viewmodel.run_id != value.run_id
-        self._replay_viewmodel.load_window(value)
         if not first_window:
+            self._replay_viewmodel.load_window(value)
             return
+        # load_window emits the paused first frame synchronously. The live page
+        # ignores that signal unless already in replay mode with the right map.
         self.live_page.set_replay_mode(True)
         network = self._replay_networks.get(value.run_id)
         if network is not None:
             self.live_page.map_widget.set_network(network)
+        self._replay_viewmodel.load_window(value)
         self.page_stack.setCurrentWidget(self.live_page)
         self.navigation.set_active("replay")
         self.navigation.set_history_selection(value.run_id)
 
     @Slot(str)
     def _open_replay(self, run_id: str) -> None:
-        self._viewmodel.load_replay_window(run_id)
+        self._seek_replay(run_id, 0)
+
+    @Slot(str, int)
+    def _seek_replay(self, run_id: str, from_ms: int) -> None:
+        if self._replay_viewmodel.active:
+            self._replay_viewmodel.exit()
+        self._viewmodel.load_replay_window(run_id, from_ms)
 
     @Slot(str)
     def _replay_exited(self, run_id: str) -> None:
+        self._viewmodel.cancel_pending_replay()
         self.live_page.set_replay_mode(False)
         self.page_stack.setCurrentWidget(self.replay_page)
         self.navigation.set_active("replay")
@@ -455,6 +482,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def _restart_live_or_replay(self) -> None:
         if self._replay_viewmodel.active:
+            self._viewmodel.cancel_pending_replay()
             self._replay_viewmodel.restart()
         else:
             self._viewmodel.restart()
@@ -523,6 +551,7 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _set_workspace_context(self, workspace: object) -> None:
         selected = workspace if isinstance(workspace, WorkspaceSummary) else None
+        self.agent_connection_viewmodel.bind_workspace(selected.workspace_id if selected else None)
         if selected is None:
             self.navigation_stack.setCurrentWidget(self.workspace_navigation)
             self.page_stack.setCurrentWidget(self.workspace_page)
@@ -546,7 +575,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _launch_traffic_scenario(self, value: object) -> None:
-        if not isinstance(value, TrafficScenarioPreset):
+        if not isinstance(value, TrafficScenarioPreset) or not self._can_replace_experiment():
             return
         if not self.scene_page.apply_traffic_scenario(value):
             self._show_notice("error", "场景对应的 SUMO 资源不可用，请检查场景包。")
@@ -568,16 +597,45 @@ class MainWindow(QMainWindow):
         self._viewmodel.set_external_stepping(False)
         self._viewmodel.launch_configuration(self.scene_page.current_configuration())
 
+    def _open_active_experiments(self, conflict: bool = False) -> None:
+        workspace = self._viewmodel.active_workspace
+        if workspace is not None:
+            self.active_experiments.present(
+                workspace.workspace_id, self._viewmodel.experiment_id, conflict=conflict
+            )
+
+    def _can_replace_experiment(self) -> bool:
+        current = self._viewmodel.experiment_id
+        if current is None or self._viewmodel.status in {
+            ExperimentStatus.COMPLETED,
+            ExperimentStatus.FAILED,
+            ExperimentStatus.STOPPING,
+        }:
+            return True
+        return confirm_replacement(self, current) and current == self._viewmodel.experiment_id
+
+    @Slot(object)
+    def _attach_active_experiment(self, value: ActiveExperimentView) -> None:
+        if self._replay_viewmodel.active:
+            self._replay_viewmodel.exit()
+        self._viewmodel.attach_experiment(value)
+
     @Slot(object)
     def _launch_scene_configuration(self, value: object) -> None:
-        if not isinstance(value, SimulationConfigurationDraft):
+        if (
+            not isinstance(value, SimulationConfigurationDraft)
+            or not self._can_replace_experiment()
+        ):
             return
         self._viewmodel.set_external_stepping(self.scene_page.external_stepping.isChecked())
         self._viewmodel.launch_configuration(value)
 
     @Slot(object)
     def _test_scene_configuration(self, value: object) -> None:
-        if not isinstance(value, SimulationConfigurationDraft):
+        if (
+            not isinstance(value, SimulationConfigurationDraft)
+            or not self._can_replace_experiment()
+        ):
             return
         self._viewmodel.set_external_stepping(self.scene_page.external_stepping.isChecked())
         self._viewmodel.test_configuration(value)

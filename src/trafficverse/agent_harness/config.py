@@ -1,8 +1,9 @@
 """Typed configuration for external polling and agent assignments."""
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -46,6 +47,16 @@ class MemoryConfig(BaseModel):
     max_steps: int = Field(default=10, ge=1, le=1000)
 
 
+GroupRadius = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+DecisionInterval = Annotated[int, Field(ge=0)]
+ParallelGroupLimit = Annotated[int, Field(ge=1, le=16)]
+
+
+def observation_request_radius(default: float, overrides: Iterable[float | None]) -> float:
+    """Ask the application for the largest radius actually used by a control group."""
+    return max((radius if radius is not None else default for radius in overrides), default=default)
+
+
 class Binding(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,6 +66,8 @@ class Binding(BaseModel):
     )
     vehicle_ids: tuple[str, ...] = ()
     all_vehicles: bool = False
+    observation_radius_m: GroupRadius | None = None
+    decision_interval_ms: DecisionInterval = 0
     automation_levels: tuple[Literal["L0", "L1", "L2", "L3", "L4", "L5"], ...] = ()
     model: ModelConfig | None = None
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
@@ -79,6 +92,7 @@ class HarnessConfig(BaseModel):
     max_steps: int = Field(default=100, ge=1)
     step_delay_s: float = Field(default=0, ge=0)
     request_timeout_s: float = Field(default=30.0, gt=0)
+    max_parallel_groups: ParallelGroupLimit = 1
     observation_radius_m: float = Field(default=100.0, gt=0, allow_inf_nan=False)
     skills_directory: Path | None = None
     bindings: tuple[Binding, ...] = ()

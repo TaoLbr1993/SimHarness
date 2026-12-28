@@ -5,6 +5,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from trafficverse.config.loader import validate_map_manifest
+from trafficverse.domain.enums import ErrorCode
+from trafficverse.domain.errors import ConfigurationError
 from trafficverse.maps import OpenDriveMapCompiler, load_network, validate_compiled_bundle
 from trafficverse.maps.errors import MapCompileError
 from trafficverse.maps.validation import route_is_reachable
@@ -56,6 +59,18 @@ def test_compiler_freezes_deterministic_network_geojson_and_manifest(tmp_path: P
 
     assert _sha256(first / "network.json") == _sha256(second / "network.json")
     assert _sha256(first / "network.geojson") == _sha256(second / "network.geojson")
+    assert _sha256(first / "manifest.yaml") == _sha256(second / "manifest.yaml")
+    manifest = validate_map_manifest(result.manifest_path, expected_carla_version="0.9.16")
+    assert manifest.schema_version == "1.1"
+    assert manifest.sumo_version == "not-generated"
+    assert manifest.sumo_generation_command == "not-run"
+    with pytest.raises(ConfigurationError) as error:
+        validate_map_manifest(
+            result.manifest_path,
+            expected_carla_version="0.9.16",
+            expected_sumo_version="1.27.1",
+        )
+    assert error.value.code == ErrorCode.VERSION_MISMATCH
     assert result.lane_count == 4
     assert result.link_count == 2
     network = load_network(result.network_path)

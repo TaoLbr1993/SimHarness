@@ -1,0 +1,15 @@
+# Offline comparison with identical traffic and a four-second lead-car disturbance.
+schema_version: "1.0"
+scene: lab-brake-wave  # lab-brake-wave | lab-merge | lab-signal
+engine: sumo           # sumo | highway
+# Keep native first. Other options include idm, defensive, smooth, preview, queue,
+# merge_assist, and the timed yield_merge maneuver on lab-merge. Six drivers maximum.
+drivers: [native, balanced, eco, swift]
+duration_ms: 20000
+branch_ms: 3000        # All policies start with the same native prefix.
+radius_m: 100
+decision_ms: 50        # On skipped ticks the engine drives.
+pulse:                 # Set to null for an undisturbed run.
+  start_ms: 5000
+  end_ms: 9000
+  speed_mps: 3

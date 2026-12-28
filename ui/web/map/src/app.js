@@ -20,7 +20,9 @@ import {
   vehicleModelSpec
 } from "./vehicle_models.mjs";
 
-const english = new URLSearchParams(window.location.search).get("language") === "en";
+const options = new URLSearchParams(window.location.search);
+const english = options.get("language") === "en";
+const fitPreviewOnResize = options.get("fitPreview") === "1";
 const label = (zh, en) => english ? en : zh;
 if (english) {
   document.documentElement.lang = "en";
@@ -78,6 +80,7 @@ const state = {
   vehicleAnimationFrame: null,
   vehiclePlayback: new VehicleSnapshotPlayback({bufferFrames: 2}),
   networkBounds: null,
+  keepPreviewFitted: false,
   viewMode: "2d",
   selectedVehicleId: null,
   followScenarioVehicles: true,
@@ -931,6 +934,7 @@ function visitCoordinates(coordinates, visitor) {
 
 function resetView(duration = 500) {
   state.followScenarioVehicles = false;
+  state.keepPreviewFitted = fitPreviewOnResize;
   if (!state.networkBounds || state.networkBounds.isEmpty()) {
     return;
   }
@@ -1012,6 +1016,7 @@ function enableCommandDragRotation() {
     }
     event.preventDefault();
     event.stopImmediatePropagation();
+    state.keepPreviewFitted = false;
     dragStart = {
       x: event.clientX,
       bearing: map.getBearing()
@@ -1188,7 +1193,15 @@ map.once("load", () => {
   connectQtBridge();
   map.on("movestart", (event) => {
     if (event.originalEvent) {
+      state.keepPreviewFitted = false;
       state.followScenarioVehicles = false;
+    }
+  });
+  // A hidden Qt page can receive its network before its final viewport is known.
+  // Refit only untouched previews. Manual camera changes persist until Reset.
+  map.on("resize", () => {
+    if (state.keepPreviewFitted) {
+      resetView(0);
     }
   });
   map.on("zoomend", renderLayers);

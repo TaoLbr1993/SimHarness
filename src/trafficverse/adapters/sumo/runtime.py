@@ -14,6 +14,7 @@ from uuid import uuid4
 from trafficverse.adapters.sumo.models import SumoTrafficLightSample, SumoVehicleSample
 from trafficverse.config.models import SumoConfig
 from trafficverse.domain.enums import TrafficLightColor
+from trafficverse.domain.models.vehicle import VehicleRoadContext
 
 _VERSION_PATTERN = re.compile(r"(?P<version>\d+\.\d+\.\d+)")
 
@@ -24,6 +25,7 @@ class PythonSumoRuntime:
     def __init__(self) -> None:
         self._connection: Any | None = None
         self._connection_label: str | None = None
+        self._moved_vehicles: set[str] = set()
 
     def connect(self, config: SumoConfig) -> str:
         traci = self._load_traci(config)
@@ -72,23 +74,68 @@ class PythonSumoRuntime:
         return tuple(sorted(str(value) for value in values))
 
     def vehicle_samples(self) -> tuple[SumoVehicleSample, ...]:
-        vehicle_api = self._require_connection().vehicle
+        connection = self._require_connection()
+        vehicle_api = connection.vehicle
+        tc = importlib.import_module("traci.constants")
+        fields = (
+            tc.VAR_POSITION3D,
+            tc.VAR_SPEED,
+            tc.VAR_ACCELERATION,
+            tc.VAR_ANGLE,
+            tc.VAR_LANE_ID,
+            tc.VAR_ROUTE_ID,
+            tc.VAR_EDGES,
+            tc.VAR_LANEPOSITION,
+            tc.VAR_LENGTH,
+            tc.VAR_ROAD_ID,
+            tc.VAR_LANE_INDEX,
+        )
+        # Subscribe once on entry. SUMO sends all vehicle fields together with each step.
+        results = vehicle_api.getAllSubscriptionResults()
+        speed_limits: dict[str, float] = {}
+        lane_counts: dict[str, int] = {}
         samples = []
         for vehicle_id in sorted(str(value) for value in vehicle_api.getIDList()):
-            x_m, y_m, z_m = vehicle_api.getPosition3D(vehicle_id)
+            if vehicle_id not in results or vehicle_id in self._moved_vehicles:
+                vehicle_api.subscribe(vehicle_id, fields)
+            values = vehicle_api.getSubscriptionResults(vehicle_id)
+            x_m, y_m, z_m = values[tc.VAR_POSITION3D]
+            road_id, lane_id = values[tc.VAR_ROAD_ID], values[tc.VAR_LANE_ID]
+            index = values[tc.VAR_LANE_INDEX]
+            if lane_id and lane_id not in speed_limits:
+                speed_limits[lane_id] = connection.lane.getMaxSpeed(lane_id)
+            if road_id and not road_id.startswith(":") and road_id not in lane_counts:
+                lane_counts[road_id] = connection.edge.getLaneNumber(road_id)
+            count = lane_counts.get(road_id, 0)
+            length, front = values[tc.VAR_LENGTH], values[tc.VAR_LANEPOSITION]
+            route = tuple(values[tc.VAR_EDGES])
+            limit = speed_limits.get(lane_id)
             samples.append(
                 SumoVehicleSample(
                     vehicle_id=vehicle_id,
                     x_m=float(x_m),
                     y_m=float(y_m),
                     z_m=float(z_m),
-                    speed_mps=max(0.0, float(vehicle_api.getSpeed(vehicle_id))),
-                    acceleration_mps2=float(vehicle_api.getAcceleration(vehicle_id)),
-                    angle_deg=float(vehicle_api.getAngle(vehicle_id)),
-                    lane_id=str(vehicle_api.getLaneID(vehicle_id)),
-                    route_id=str(vehicle_api.getRouteID(vehicle_id)),
+                    speed_mps=max(0.0, float(values[tc.VAR_SPEED])),
+                    acceleration_mps2=float(values[tc.VAR_ACCELERATION]),
+                    angle_deg=float(values[tc.VAR_ANGLE]),
+                    lane_id=lane_id,
+                    route_id=values[tc.VAR_ROUTE_ID],
+                    road_context=VehicleRoadContext(
+                        road_id=road_id or None,
+                        lane_center_position_m=front - length / 2
+                        if front >= 0 and length > 0
+                        else None,
+                        vehicle_length_m=length if length > 0 else None,
+                        lane_speed_limit_mps=limit if limit is not None and limit >= 0 else None,
+                        left_lane_id=f"{road_id}_{index + 1}" if 0 <= index < count - 1 else None,
+                        right_lane_id=f"{road_id}_{index - 1}" if 0 < index < count else None,
+                        route_edge_ids=route or None,
+                        destination_edge_id=route[-1] if route else None,
+                    ),
                 )
             )
+        self._moved_vehicles.clear()
         return tuple(samples)
 
     def traffic_light_samples(self) -> tuple[SumoTrafficLightSample, ...]:
@@ -159,6 +206,8 @@ class PythonSumoRuntime:
             keepRoute=2,
             matchThreshold=100.0,
         )
+        # The frozen-collision path reads a second snapshot before the next step.
+        self._moved_vehicles.add(vehicle_id)
 
     def colliding_vehicle_ids(self) -> tuple[str, ...]:
         values = self._require_connection().simulation.getCollidingVehiclesIDList()
@@ -174,6 +223,7 @@ class PythonSumoRuntime:
         finally:
             self._connection = None
             self._connection_label = None
+            self._moved_vehicles.clear()
 
     @staticmethod
     def _load_traci(config: SumoConfig) -> Any:

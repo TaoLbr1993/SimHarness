@@ -14,6 +14,9 @@ from trafficverse.api.dependencies import ApiDependencies
 from trafficverse.api.models import ErrorBody, ErrorDetail, ErrorResponse
 from trafficverse.api.rest import build_router as build_rest_router
 from trafficverse.api.rest.agent_sessions import build_agent_session_router
+from trafficverse.api.rest.decision_archive import build_decision_archive_router
+from trafficverse.api.rest.lab import build_lab_router
+from trafficverse.api.rest.replay_moments import build_replay_moments_router
 from trafficverse.api.websocket import build_router as build_websocket_router
 from trafficverse.domain.enums import ErrorCode
 from trafficverse.domain.errors import TrafficVerseError
@@ -52,6 +55,8 @@ def create_app(dependencies: ApiDependencies) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         del app
         yield
+        if dependencies.lab is not None:
+            await dependencies.lab.close()
         if dependencies.agent_sessions is not None:
             await dependencies.agent_sessions.close()
         if dependencies.shutdown is not None:
@@ -97,5 +102,8 @@ def create_app(dependencies: ApiDependencies) -> FastAPI:
 
     app.include_router(build_rest_router(dependencies))
     app.include_router(build_agent_session_router(dependencies))
+    app.include_router(build_lab_router(dependencies))
+    app.include_router(build_decision_archive_router(dependencies))
+    app.include_router(build_replay_moments_router(dependencies))
     app.include_router(build_websocket_router(dependencies))
     return app

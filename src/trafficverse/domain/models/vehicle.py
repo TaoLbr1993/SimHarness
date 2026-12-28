@@ -14,6 +14,19 @@ from trafficverse.domain.enums import (
 from trafficverse.domain.models.common import StrictModel, Vector3
 
 
+class VehicleRoadContext(StrictModel):
+    """Engine observations in the direction of travel on the current lane."""
+
+    road_id: str | None = None
+    lane_center_position_m: float | None = Field(default=None, allow_inf_nan=False)
+    vehicle_length_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    lane_speed_limit_mps: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    left_lane_id: str | None = None
+    right_lane_id: str | None = None
+    route_edge_ids: tuple[str, ...] | None = None
+    destination_edge_id: str | None = None
+
+
 class VehicleState(StrictModel):
     schema_version: Literal["1.0"] = "1.0"
     experiment_id: UUID

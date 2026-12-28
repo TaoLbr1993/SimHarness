@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, StringConstraints
+from pydantic import AfterValidator, AnyHttpUrl, Field, StringConstraints
 
 from trafficverse.domain.models.common import StrictModel
 
@@ -27,15 +27,23 @@ class WorkspaceRecord(StrictModel):
     updated_at: datetime
 
 
+def _without_credentials(url: AnyHttpUrl) -> AnyHttpUrl:
+    if url.username or url.password or url.query is not None or url.fragment is not None:
+        raise ValueError("API base URL cannot contain credentials, a query or a fragment")
+    return url
+
+
+AgentApiBaseUrl = Annotated[AnyHttpUrl, AfterValidator(_without_credentials)]
+CredentialEnvName = Annotated[
+    str, StringConstraints(min_length=1, max_length=128, pattern=r"^[A-Z][A-Z0-9_]*$")
+]
+
+
 class AgentApiWrite(StrictModel):
     name: WorkspaceName
-    api_base_url: AnyHttpUrl
+    api_base_url: AgentApiBaseUrl
     model_id: str = Field(min_length=1, max_length=200)
-    credential_env_var: str = Field(
-        min_length=1,
-        max_length=128,
-        pattern=r"^[A-Z][A-Z0-9_]*$",
-    )
+    credential_env_var: CredentialEnvName
     description: str = Field(default="", max_length=1000)
 
 
@@ -43,9 +51,9 @@ class AgentApiRecord(StrictModel):
     agent_api_id: UUID
     workspace_id: UUID
     name: str = Field(min_length=1, max_length=200)
-    api_base_url: AnyHttpUrl
+    api_base_url: AgentApiBaseUrl
     model_id: str = Field(min_length=1, max_length=200)
-    credential_env_var: str = Field(min_length=1, max_length=128)
+    credential_env_var: CredentialEnvName
     description: str = Field(default="", max_length=1000)
     created_at: datetime
     updated_at: datetime

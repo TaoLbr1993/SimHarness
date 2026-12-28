@@ -1,5 +1,15 @@
 [
   {
+    "pattern": "有效动作 (.*?)，其余 (.*?) 辆使用仿真引擎",
+    "target": "{0} valid actions. The simulation engine controls the remaining {1} vehicles.",
+    "translate": []
+  },
+  {
+    "pattern": "第 (.*?) 帧：提交 (.*?) 个动作，其余车辆由仿真引擎控制",
+    "target": "Frame {0}: submitted {1} actions. The simulation engine controls the other vehicles.",
+    "translate": []
+  },
+  {
     "pattern": "(.*?)：Skill\\ (.*?)\\ 不可用，运行时将忽略",
     "target": "{0}: skill {1} is unavailable and will be omitted",
     "translate": []

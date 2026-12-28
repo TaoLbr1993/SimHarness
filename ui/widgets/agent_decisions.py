@@ -60,7 +60,7 @@ class AgentDecisionsWidget(QWidget):
         original_layout.setContentsMargins(0, 10, 0, 0)
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["输入帧", "控制组 / 模型", "车辆", "推理 / 提交状态", "耗时", "有效 / SUMO"]
+            ["输入帧", "控制组 / 模型", "车辆", "推理 / 提交状态", "耗时", "有效 / 引擎控制"]
         )
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)

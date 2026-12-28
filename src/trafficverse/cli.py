@@ -6,7 +6,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn
+from typing import NoReturn, get_args
 from uuid import UUID
 
 from trafficverse.adapters.carla import CarlaAdapter, CarlaDiagnostics
@@ -36,6 +36,7 @@ from trafficverse.domain.models import (
     TrafficLightUpdate,
     Vector3,
 )
+from trafficverse.domain.models.strategy_lab import LabDriver
 from trafficverse.maps import (
     NETWORK_SCHEMA_VERSION,
     OpenDriveMapCompiler,
@@ -171,6 +172,44 @@ def _build_parser() -> argparse.ArgumentParser:
     headless = subcommands.add_parser("run", help="run an agent simulation without a desktop")
     headless.add_argument("--config", type=Path, required=True, help="headless YAML configuration")
     headless.add_argument("--scenario", default=None, help="override the configured SUMO map ID")
+    lab = subcommands.add_parser("lab", help="compare driving policies and save an offline replay")
+    lab.add_argument("--config", type=Path, default=_repository_root() / "configs/lab.yaml")
+    lab.add_argument("--scenario", choices=("lab-brake-wave", "lab-merge", "lab-signal"))
+    lab.add_argument("--engine", choices=("sumo", "highway"))
+    lab.add_argument(
+        "--drivers",
+        nargs="+",
+        choices=get_args(LabDriver),
+        help="compare selected policies, e.g. --drivers idm smooth (native is added first)",
+    )
+    lab.add_argument("--agent-config", type=Path, help="also run a headless single-binding agent")
+    lab.add_argument(
+        "--record-steps",
+        action="store_true",
+        help="save per-driver local traces for shadow evaluation",
+    )
+    lab.add_argument("--output", type=Path, default=_repository_root() / "artifacts/lab")
+    lab.add_argument("--lang", choices=("zh", "en"), default="zh")
+    subcommands.add_parser("lab-ui", help="open Strategy Lab with its own local server")
+    subcommands.add_parser("lab-ui-en", help="open Strategy Lab in English")
+    bench = subcommands.add_parser("benchmark", help="run a suite of regression checks")
+    bench.add_argument("--config", type=Path, default=_repository_root() / "configs/benchmark.yaml")
+    bench.add_argument("--baseline", type=Path, help="previous benchmark summary.json")
+    bench.add_argument("--agent-config", type=Path, help="explicit single-binding agent settings")
+    bench.add_argument("--output", type=Path, default=_repository_root() / "artifacts/benchmarks")
+    bench.add_argument("--lang", choices=("zh", "en"), default="zh")
+    shadow = subcommands.add_parser(
+        "shadow", help="evaluate an agent on a recorded observation trace"
+    )
+    shadow.add_argument("--trace", type=Path, required=True, help="steps.jsonl from a headless run")
+    shadow.add_argument("--agent-config", type=Path, required=True, help="single-binding settings")
+    shadow.add_argument("--vehicle", help="restrict evaluation to this recorded vehicle ID")
+    shadow.add_argument(
+        "--from-ms", type=int, default=0, help="first input time to evaluate, in simulation ms"
+    )
+    shadow.add_argument("--stride", type=int, default=1, help="evaluate every Nth observation")
+    shadow.add_argument("--limit", type=int, default=500, help="maximum sampled decision frames")
+    shadow.add_argument("--output", type=Path, default=_repository_root() / "artifacts/shadow")
     return parser
 
 
@@ -368,6 +407,19 @@ def _run_ui(args: argparse.Namespace) -> int:
     )
 
 
+def _run_lab_ui(english: bool) -> int:
+    from trafficverse.agent_harness.headless import local_simulation_api
+
+    try:
+        from ui.views.strategy_lab_page import open_lab_window
+    except ModuleNotFoundError as error:
+        if error.name and error.name.split(".")[0] == "PySide6":
+            _fail("UI dependencies are unavailable; run 'uv sync --extra ui'")
+        raise
+    with local_simulation_api(_repository_root()) as url:
+        return open_lab_window(url, "en" if english else "zh")
+
+
 def _run_serve(args: argparse.Namespace) -> int:
     if args.host not in {"127.0.0.1", "::1", "localhost"}:
         raise ValueError(
@@ -511,6 +563,45 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command in {"lab-ui", "lab-ui-en"}:
+            return _run_lab_ui(args.command == "lab-ui-en")
+        if args.command == "shadow":
+            from trafficverse.agent_harness.shadow import run_shadow
+
+            return run_shadow(
+                trace=args.trace,
+                agent_config=args.agent_config,
+                vehicle=args.vehicle,
+                from_ms=args.from_ms,
+                stride=args.stride,
+                limit=args.limit,
+                output=args.output,
+            )
+        if args.command == "benchmark":
+            from trafficverse.benchmark_cli import run_benchmark
+
+            return run_benchmark(
+                _repository_root(),
+                args.config,
+                args.agent_config,
+                args.baseline,
+                args.output,
+                args.lang,
+            )
+        if args.command == "lab":
+            from trafficverse.lab_cli import run_lab
+
+            return run_lab(
+                _repository_root(),
+                args.config,
+                args.agent_config,
+                args.output,
+                args.lang,
+                args.scenario,
+                args.engine,
+                record_steps=args.record_steps,
+                drivers=tuple(args.drivers) if args.drivers else None,
+            )
         if args.command == "run":
             from trafficverse.agent_harness.headless import run_headless
 

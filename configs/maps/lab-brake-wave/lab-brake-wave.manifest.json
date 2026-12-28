@@ -1,0 +1,8 @@
+{
+  "apiVersion": "trafficverse/v1",
+  "kind": "SumoScenarioPackage",
+  "spec": {
+    "name": "弯道制动波",
+    "trafficDemandMode": "scripted"
+  }
+}

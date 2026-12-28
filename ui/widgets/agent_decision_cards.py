@@ -105,7 +105,7 @@ class AgentDecisionCards(QWidget):
         for key, title in (
             ("vehicles", "控制车辆"),
             ("actions", "有效动作"),
-            ("sumo", "SUMO 控制"),
+            ("sumo", "引擎控制"),
             ("time", "推理耗时"),
         ):
             value = _label("—", "decisionMetric")
@@ -302,6 +302,21 @@ class AgentDecisionCards(QWidget):
             f"感知半径 {item.radius_m:g} m · 周边 {item.nearby_count} 辆车",
         ]
         lines.extend(
+            f"{tr(label)} {value}"
+            for label, value in (
+                (
+                    "车道限速",
+                    f"{item.lane_speed_limit_mps:g} m/s"
+                    if item.lane_speed_limit_mps is not None
+                    else None,
+                ),
+                ("同车道前车", item.leader_id),
+                ("同车道后车", item.follower_id),
+                ("目的路段", item.destination_edge_id),
+            )
+            if value is not None
+        )
+        lines.extend(
             f"{near.vehicle_id}  ·  {near.distance_m:.1f} m  ·  {near.speed_mps:g} m/s"
             for near in item.nearby
         )
@@ -338,7 +353,7 @@ class AgentDecisionCards(QWidget):
         else:
             action = dict(self._actions).get(item.vehicle_id, "本轮没有有效外部动作")
             if item.vehicle_id not in dict(self._actions) and record.outcome == "submitted":
-                action += "\n由 SUMO 控制。"
+                action += "\n由仿真引擎控制。"
             elif record.outcome == "submitted":
                 action += "\n已随本轮提交；执行结果以仿真事件为准。"
         if record.outcome == "discarded":

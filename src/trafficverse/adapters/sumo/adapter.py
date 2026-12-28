@@ -199,6 +199,11 @@ class SumoTrafficEngineAdapter:
             vehicles=tuple(
                 self._vehicle_state(sample, target_time_ms) for sample in vehicle_samples
             ),
+            vehicle_road_context={
+                sample.vehicle_id: sample.road_context
+                for sample in vehicle_samples
+                if sample.road_context is not None
+            },
             traffic_lights=tuple(
                 TrafficLightState(
                     signal_id=sample.signal_id,
@@ -241,7 +246,7 @@ class SumoTrafficEngineAdapter:
             experiment_id=self._experiment_id,
             vehicle_id=sample.vehicle_id,
             simulation_time_ms=target_time_ms,
-            sequence=self._sequence + 1,
+            sequence=self._sequence,
             automation_level=_automation_level(sample.vehicle_id),
             position=Vector3(x=sample.x_m, y=sample.y_m, z=sample.z_m),
             speed_mps=sample.speed_mps,

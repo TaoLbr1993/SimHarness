@@ -157,6 +157,17 @@ class ExperimentView(ProtocolModel):
     latest_sequence: int = Field(default=0, ge=0)
 
 
+class ActiveExperimentView(ExperimentView):
+    workspace_name: str | None = None
+    map_id: str | None = None
+    scenario_id: UUID | None = None
+    configuration_id: str | None = None
+    run_kind: Literal["simulation", "test"] = "simulation"
+    agent_status: Literal[
+        "idle", "running", "pausing", "paused", "stopping", "stopped", "failed"
+    ] = "idle"
+
+
 class AutomationDemand(ProtocolModel):
     level: Literal["L0", "L1", "L2", "L3", "L4", "L5"]
     vehicle_count: int = Field(ge=0, le=100_000)
@@ -267,7 +278,12 @@ class ControlAvailability:
             can_start=status in {ExperimentStatus.CREATED, ExperimentStatus.READY},
             can_pause=status is ExperimentStatus.RUNNING,
             can_resume=status is ExperimentStatus.PAUSED,
-            can_stop=status in {ExperimentStatus.RUNNING, ExperimentStatus.PAUSED},
+            can_stop=status
+            in {
+                ExperimentStatus.READY,
+                ExperimentStatus.RUNNING,
+                ExperimentStatus.PAUSED,
+            },
             can_restart=status
             in {
                 ExperimentStatus.RUNNING,

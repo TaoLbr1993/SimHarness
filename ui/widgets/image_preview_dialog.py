@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPainter, QPixmap, QResizeEvent, QShortcut, QWheelEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QStyle,
+    QStyleOptionButton,
     QVBoxLayout,
     QWidget,
 )
@@ -21,6 +23,52 @@ from ui.scene_language import Language, normalize_language, text
 _ZOOM_STEP = 1.25
 _MIN_ZOOM = 0.05
 _MAX_ZOOM = 8.0
+
+
+class _PreviewButton(QPushButton):
+    """Reserve the native button size for either caption, including fallback fonts."""
+
+    def __init__(self, zh: str, en: str) -> None:
+        super().__init__(zh)
+        self._captions = (zh, en)
+
+    def set_language(self, language: Language) -> None:
+        self.setText(text(language, *self._captions))
+
+    def sizeHint(self) -> QSize:
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        size = super().sizeHint()
+        for caption in self._captions:
+            option.text = caption
+            content = self.fontMetrics().size(Qt.TextFlag.TextShowMnemonic, caption)
+            size = size.expandedTo(
+                self.style().sizeFromContents(
+                    QStyle.ContentsType.CT_PushButton, option, content, self
+                )
+            )
+        return size
+
+
+class _PreviewHint(QLabel):
+    """Keep the viewport stable even when one translation wraps to a second line."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+        self._captions = ("", "")
+
+    def set_captions(self, language: Language, zh: str, en: str) -> None:
+        self._captions = (zh, en)
+        self.setText(text(language, zh, en))
+
+    def heightForWidth(self, width: int) -> int:
+        bounds = QRect(0, 0, width, 0)
+        return max(
+            self.fontMetrics().boundingRect(bounds, Qt.TextFlag.TextWordWrap, caption).height()
+            for caption in self._captions
+        )
 
 
 class _ImageView(QGraphicsView):
@@ -166,22 +214,20 @@ class ImagePreviewDialog(QDialog):
         self.zoom_in_button.setAccessibleName("放大图片")
         self.zoom_in_button.setToolTip("放大（+ / =）")
         toolbar.addWidget(self.zoom_in_button)
-        self.original_button = QPushButton("原始尺寸 1:1")
+        self.original_button = _PreviewButton("原始尺寸 1:1", "Actual size 1:1")
         self.original_button.setToolTip("恢复 100%（1）")
         toolbar.addWidget(self.original_button)
-        self.fit_button = QPushButton("适应窗口")
+        self.fit_button = _PreviewButton("适应窗口", "Fit to window")
         self.fit_button.setToolTip("适应窗口（0 / F）")
         toolbar.addWidget(self.fit_button)
         toolbar.addStretch()
-        self.close_button = QPushButton("关闭")
+        self.close_button = _PreviewButton("关闭", "Close")
         self.close_button.clicked.connect(self.reject)
         toolbar.addWidget(self.close_button)
         layout.addLayout(toolbar)
         self.image_view = _ImageView(pixmap, self)
         layout.addWidget(self.image_view, 1)
-        self.hint = QLabel("滚轮缩放 · 按住左键拖拽平移 · Esc 关闭")
-        self.hint.setTextFormat(Qt.TextFormat.PlainText)
-        self.hint.setWordWrap(True)
+        self.hint = _PreviewHint()
         layout.addWidget(self.hint)
         self.zoom_in_button.clicked.connect(lambda: self.image_view.zoom_by(_ZOOM_STEP))
         self.zoom_out_button.clicked.connect(lambda: self.image_view.zoom_by(1 / _ZOOM_STEP))
@@ -202,7 +248,6 @@ class ImagePreviewDialog(QDialog):
                 self._shortcuts.append(shortcut)
         if pixmap.isNull():
             self.image_view.hide()
-            self.hint.setText("路网图片尚未加载或无法显示，请关闭后重试加载图片。")
             self.zoom_label.setText("—")
             for button in (
                 self.zoom_in_button,
@@ -234,22 +279,23 @@ class ImagePreviewDialog(QDialog):
         self.zoom_label.setAccessibleName(self._text("当前缩放比例", "Current zoom"))
         self.zoom_in_button.setAccessibleName(self._text("放大图片", "Zoom in"))
         self.zoom_in_button.setToolTip(self._text("放大（+ / =）", "Zoom in (+ / =)"))
-        self.original_button.setText(self._text("原始尺寸 1:1", "Actual size 1:1"))
+        self.original_button.set_language(self._language)
         self.original_button.setToolTip(self._text("恢复 100%（1）", "Restore 100% (1)"))
-        self.fit_button.setText(self._text("适应窗口", "Fit to window"))
+        self.fit_button.set_language(self._language)
         self.fit_button.setToolTip(self._text("适应窗口（0 / F）", "Fit to window (0 / F)"))
-        self.close_button.setText(self._text("关闭", "Close"))
-        self.hint.setText(
-            self._text(
+        self.close_button.set_language(self._language)
+        if self._has_image:
+            self.hint.set_captions(
+                self._language,
                 "滚轮缩放 · 按住左键拖拽平移 · Esc 关闭",
                 "Scroll to zoom · Drag to pan · Esc to close",
             )
-            if self._has_image
-            else self._text(
+        else:
+            self.hint.set_captions(
+                self._language,
                 "路网图片尚未加载或无法显示，请关闭后重试加载图片。",
                 "The road network image is unavailable. Close this viewer and retry loading it.",
             )
-        )
 
     def _text(self, zh: str, en: str) -> str:
         return text(self._language, zh, en)

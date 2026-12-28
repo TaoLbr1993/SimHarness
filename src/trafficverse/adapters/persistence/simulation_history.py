@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import cast
 from uuid import UUID
 
+from trafficverse.adapters.persistence.replay_stream import DeltaCursor, integer, replay_rows
 from trafficverse.domain.enums import ErrorCode, ExperimentStatus
 from trafficverse.domain.errors import TrafficVerseError
 from trafficverse.domain.models import (
@@ -54,7 +55,7 @@ class FileSimulationHistoryStore:
                 continue
             try:
                 summary = self._summary(directory)
-            except (OSError, ValueError, json.JSONDecodeError):
+            except (OSError, ValueError, json.JSONDecodeError, TrafficVerseError):
                 summary = self._damaged_summary(directory)
             if workspace_id is None or summary.workspace_id in {None, workspace_id}:
                 summaries.append(summary)
@@ -101,49 +102,43 @@ class FileSimulationHistoryStore:
                 ErrorCode.RESOURCE_NOT_FOUND,
                 f"structured replay is unavailable for simulation: {run_id}",
             )
-        frames = self._parquet_rows(frames_path)
-        vehicle_rows = self._rows_by_sequence(self._parquet_rows(vehicles_path))
-        light_rows = self._rows_by_sequence(self._parquet_rows(lights_path))
-        if not frames:
-            return SimulationReplayWindow(run_id=run_id, frames=())
-
-        frames.sort(key=lambda row: self._int(row["sequence"]))
-        start_index = self._snapshot_start_index(frames, from_time_ms)
         vehicles: dict[str, VehicleState] = {}
         lights: dict[str, TrafficLightState] = {}
         output: list[SimulationReplayFrame] = []
         next_time_ms: int | None = None
-        for index, frame_row in enumerate(frames[start_index:], start=start_index):
-            sequence = self._int(frame_row["sequence"])
-            simulation_time_ms = self._int(frame_row["simulation_time_ms"])
-            if bool(frame_row["is_snapshot"]):
-                vehicles.clear()
-                lights.clear()
-            self._apply_vehicle_rows(
-                vehicles,
-                vehicle_rows.get(sequence, ()),
-                simulation_time_ms,
-                sequence,
-            )
-            self._apply_light_rows(lights, light_rows.get(sequence, ()), simulation_time_ms)
-            if simulation_time_ms < from_time_ms:
-                continue
-            if len(output) >= limit:
-                next_time_ms = simulation_time_ms
-                break
-            output.append(
-                SimulationReplayFrame(
-                    simulation_time_ms=simulation_time_ms,
-                    sequence=sequence,
-                    vehicles=tuple(sorted(vehicles.values(), key=lambda item: item.vehicle_id)),
-                    traffic_lights=tuple(sorted(lights.values(), key=lambda item: item.signal_id)),
-                    collision_vehicle_ids=self._string_tuple(
-                        frame_row.get("collision_vehicle_ids")
-                    ),
+        with (
+            replay_rows(frames_path, from_time_ms=from_time_ms, frames=True) as (start, frames),
+            replay_rows(vehicles_path, start_sequence=start) as (_, vehicle_rows),
+            replay_rows(lights_path, start_sequence=start) as (_, light_rows),
+        ):
+            vehicle_cursor = DeltaCursor(vehicle_rows)
+            light_cursor = DeltaCursor(light_rows)
+            for frame_row in frames:
+                sequence = integer(frame_row, "sequence")
+                simulation_time_ms = integer(frame_row, "simulation_time_ms")
+                if len(output) >= limit:
+                    next_time_ms = simulation_time_ms
+                    break
+                if frame_row["is_snapshot"]:
+                    vehicles.clear()
+                    lights.clear()
+                self._apply_vehicle_rows(
+                    vehicles, vehicle_cursor.at(sequence), simulation_time_ms, sequence
                 )
-            )
-            if index == len(frames) - 1:
-                next_time_ms = None
+                self._apply_light_rows(lights, light_cursor.at(sequence), simulation_time_ms)
+                if simulation_time_ms < from_time_ms:
+                    continue
+                output.append(
+                    SimulationReplayFrame(
+                        simulation_time_ms=simulation_time_ms,
+                        sequence=sequence,
+                        vehicles=tuple(sorted(vehicles.values(), key=lambda v: v.vehicle_id)),
+                        traffic_lights=tuple(sorted(lights.values(), key=lambda s: s.signal_id)),
+                        collision_vehicle_ids=self._string_tuple(
+                            frame_row.get("collision_vehicle_ids")
+                        ),
+                    )
+                )
         return SimulationReplayWindow(
             run_id=run_id,
             frames=tuple(output),
@@ -184,13 +179,12 @@ class FileSimulationHistoryStore:
         if configuration.get("engine") == "highway":
             frames_path = directory / "replay" / "frames.parquet"
             if frames_path.is_file():
-                simulation_time_ms = max(
-                    (
-                        self._int(row["simulation_time_ms"])
-                        for row in self._parquet_rows(frames_path)
-                    ),
-                    default=0,
-                )
+                with replay_rows(
+                    frames_path, columns=("sequence", "simulation_time_ms"), frames=True
+                ) as (_, rows):
+                    simulation_time_ms = max(
+                        (integer(row, "simulation_time_ms") for row in rows), default=0
+                    )
         ended_at = self._datetime_value(run.get("ended_at"))
         if ended_at is None and status in _TERMINAL:
             ended_at = self._latest_result_time(directory)
@@ -512,25 +506,6 @@ class FileSimulationHistoryStore:
         return ExperimentStatus.COMPLETED if steps else ExperimentStatus.CREATED
 
     @staticmethod
-    def _snapshot_start_index(frames: list[dict[str, object]], from_time_ms: int) -> int:
-        index = 0
-        for candidate, row in enumerate(frames):
-            if FileSimulationHistoryStore._int(row["simulation_time_ms"]) > from_time_ms:
-                break
-            if bool(row["is_snapshot"]):
-                index = candidate
-        return index
-
-    @staticmethod
-    def _rows_by_sequence(
-        rows: Iterable[dict[str, object]],
-    ) -> dict[int, tuple[dict[str, object], ...]]:
-        grouped: dict[int, list[dict[str, object]]] = defaultdict(list)
-        for row in rows:
-            grouped[FileSimulationHistoryStore._int(row["sequence"])].append(row)
-        return {sequence: tuple(values) for sequence, values in grouped.items()}
-
-    @staticmethod
     def _apply_vehicle_rows(
         state: dict[str, VehicleState],
         rows: Iterable[dict[str, object]],
@@ -583,24 +558,6 @@ class FileSimulationHistoryStore:
                     else None
                 ),
             )
-
-    @staticmethod
-    def _parquet_rows(path: Path) -> list[dict[str, object]]:
-        try:
-            import pyarrow.parquet as parquet  # type: ignore[import-untyped]
-        except ImportError as error:  # pragma: no cover - dependency is required in production
-            raise TrafficVerseError(
-                ErrorCode.COMPONENT_UNAVAILABLE,
-                "Parquet replay support is not installed",
-            ) from error
-        # ``to_pylist`` is the third-party untyped boundary; rows are narrowed immediately.
-        raw_rows = parquet.read_table(path).to_pylist()
-        if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
-            raise TrafficVerseError(
-                ErrorCode.SCENARIO_VALIDATION_FAILED,
-                f"invalid replay parquet rows: {path.name}",
-            )
-        return [cast("dict[str, object]", row) for row in raw_rows]
 
     @staticmethod
     def _summary_csv(detail: SimulationHistoryDetail) -> str:

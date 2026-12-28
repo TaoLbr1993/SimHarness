@@ -45,6 +45,7 @@ class MapLibreDeckMapWidget(QWebEngineView):
         load_page: bool = True,
         show_legend: bool = True,
         show_maximize: bool = False,
+        fit_preview_on_resize: bool = False,
     ) -> None:
         super().__init__(parent)
         self._ready = False
@@ -63,7 +64,10 @@ class MapLibreDeckMapWidget(QWebEngineView):
         if load_page:
             page = Path(__file__).resolve().parents[1] / "web/map/index.html"
             url = QUrl.fromLocalFile(str(page))
-            url.setQuery(f"language={language()}")
+            query = f"language={language()}"
+            if fit_preview_on_resize:
+                query += "&fitPreview=1"
+            url.setQuery(query)
             self.load(url)
 
     @Slot(object)

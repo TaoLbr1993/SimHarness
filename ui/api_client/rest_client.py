@@ -59,7 +59,7 @@ class RestApiClient(QObject):
         self._get(
             f"simulation.replay:{run_id}:{from_time_ms}",
             f"/api/v1/simulations/{run_id}/replay",
-            {"from_time_ms": str(from_time_ms), "limit": "2000"},
+            {"from_time_ms": str(from_time_ms), "limit": "200"},
         )
 
     def export_simulation(self, run_id: str, target: Path) -> None:
@@ -215,9 +215,12 @@ class RestApiClient(QObject):
             payload,
         )
 
-    def get_experiment(self, experiment_id: UUID) -> None:
+    def list_active_experiments(self, operation: str) -> None:
+        self._get(operation, "/api/v1/experiments/active")
+
+    def get_experiment(self, experiment_id: UUID, *, operation: str | None = None) -> None:
         self._get(
-            f"experiment.get:{experiment_id}",
+            operation or f"experiment.get:{experiment_id}",
             f"/api/v1/experiments/{experiment_id}",
         )
 
@@ -226,6 +229,18 @@ class RestApiClient(QObject):
             f"agent-session:view:{experiment_id}",
             f"/api/v1/experiments/{experiment_id}/agent-session",
         )
+
+    def workspace_agent_config(
+        self, workspace_id: UUID, operation: str, config: AgentSessionConfig | None = None
+    ) -> None:
+        path = f"/api/v1/workspaces/{workspace_id}/agent-config"
+        if config is None:
+            self._get(operation, path)
+            return
+        request = QNetworkRequest(self._url(path))
+        request.setTransferTimeout(10000)
+        request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
+        self._watch(operation, self._network.put(request, config.model_dump_json().encode("utf-8")))
 
     def get_agent_decisions(
         self, experiment_id: UUID, operation: str, before_id: int | None = None
@@ -262,9 +277,11 @@ class RestApiClient(QObject):
         experiment_id: UUID,
         command: str,
         payload: dict[str, object] | None = None,
+        *,
+        operation: str | None = None,
     ) -> None:
         self._post_json(
-            f"experiment.command:{command}",
+            operation or f"experiment.command:{command}",
             f"/api/v1/experiments/{experiment_id}/{command}",
             payload or {},
         )
@@ -276,13 +293,13 @@ class RestApiClient(QObject):
         parameters: Mapping[str, str] | None = None,
     ) -> None:
         request = QNetworkRequest(self._url(path, parameters))
-        if operation.startswith(("agent-session:", "agent-decisions:")):
+        if operation.startswith(("agent-session:", "agent-decisions:", "agent-config:", "active:")):
             request.setTransferTimeout(10000)
         self._watch(operation, self._network.get(request))
 
     def _post_json(self, operation: str, path: str, payload: dict[str, object]) -> None:
         request = QNetworkRequest(self._url(path))
-        if operation.startswith("agent-session:"):
+        if operation.startswith(("agent-session:", "active:")):
             request.setTransferTimeout(10000)
         request.setHeader(QNetworkRequest.KnownHeaders.ContentTypeHeader, "application/json")
         reply = self._network.post(

@@ -11,6 +11,7 @@ from trafficverse.domain.state_machine import can_transition, require_transition
         (ExperimentStatus.CREATED, ExperimentStatus.PREPARING),
         (ExperimentStatus.PREPARING, ExperimentStatus.READY),
         (ExperimentStatus.READY, ExperimentStatus.RUNNING),
+        (ExperimentStatus.READY, ExperimentStatus.STOPPING),
         (ExperimentStatus.RUNNING, ExperimentStatus.PAUSED),
         (ExperimentStatus.PAUSED, ExperimentStatus.RUNNING),
         (ExperimentStatus.RUNNING, ExperimentStatus.STOPPING),

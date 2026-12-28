@@ -1,0 +1,41 @@
+# Each case is a complete strategy lab configuration. Duplicate a case with
+# engine: highway to compare the same setup on both engines.
+schema_version: "1.0"
+cases:
+  - scene: lab-brake-wave
+    engine: sumo
+    drivers: [native, balanced, eco, swift]
+    duration_ms: 20000
+    branch_ms: 3000
+    radius_m: 100
+    decision_ms: 50
+    pulse: {start_ms: 5000, end_ms: 9000, speed_mps: 3}
+  - scene: lab-merge
+    engine: sumo
+    drivers: [native, yield_merge, balanced, eco, swift]
+    duration_ms: 20000
+    branch_ms: 0
+    radius_m: 100
+    decision_ms: 50
+  - scene: lab-signal
+    engine: sumo
+    drivers: [native, balanced, eco, swift]
+    duration_ms: 20000
+    branch_ms: 0
+    radius_m: 100
+    decision_ms: 50
+
+# These example limits apply to simulated traffic. Each driver must meet
+# every limit. Missing observations are inconclusive. The collisions flag is
+# 1 if the engine reported any collision involving ego, otherwise 0.
+limits:
+  collisions: 0
+  min_gap_m: 1.0
+  hard_brakes: 3
+
+# Maximum deterioration in each metric's own unit. Applied only with --baseline.
+max_regression:
+  collisions: 0
+  min_gap_m: 0.25
+  hard_brakes: 0
+  risk_ms: 100

@@ -1,0 +1,32 @@
+# Every case starts from the same demand. The ego policy takes over at 3 s,
+# two seconds before the lead car receives the same speed request in each run.
+schema_version: "1.0"
+cases:
+  - &braking
+    scene: lab-brake-wave
+    engine: sumo
+    drivers: [native, balanced]
+    duration_ms: 20000
+    branch_ms: 3000
+    pulse: {start_ms: 5000, end_ms: 9000, speed_mps: 3}
+    radius_m: 15
+    decision_ms: 50
+  - {<<: *braking, radius_m: 15, decision_ms: 200}
+  - {<<: *braking, radius_m: 15, decision_ms: 500}
+  - {<<: *braking, radius_m: 30, decision_ms: 50}
+  - {<<: *braking, radius_m: 30, decision_ms: 200}
+  - {<<: *braking, radius_m: 30, decision_ms: 500}
+  - {<<: *braking, radius_m: 100, decision_ms: 50}
+  - {<<: *braking, radius_m: 100, decision_ms: 200}
+  - {<<: *braking, radius_m: 100, decision_ms: 500}
+
+# Keep the example regression limits in the same units as benchmark.yaml.
+limits:
+  collisions: 0
+  min_gap_m: 1.0
+  hard_brakes: 3
+max_regression:
+  collisions: 0
+  min_gap_m: 0.25
+  hard_brakes: 0
+  risk_ms: 100

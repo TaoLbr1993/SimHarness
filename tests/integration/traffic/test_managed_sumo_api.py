@@ -30,6 +30,7 @@ def test_external_stepping_runs_real_sumo_only_on_request(tmp_path: Path) -> Non
         repository_root=REPOSITORY_ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=tmp_path / "sumo",
+        ephemeral_workspaces=True,
     )
     with TestClient(app) as client:
         workspace_id = client.get("/api/v1/workspaces").json()[0]["workspace_id"]
@@ -77,6 +78,26 @@ def test_external_stepping_runs_real_sumo_only_on_request(tmp_path: Path) -> Non
         third = client.post(f"{root}/step", json={"expected_sequence": 2, "actions": []})
         assert third.status_code == 200, third.text
         assert third.json()["traffic"]["sequence"] == 3
+        assert "vehicle_road_context" not in third.json()["traffic"]
+        request = {"expected_sequence": 3, "all_vehicles": True, "radius_m": 10_000}
+        legacy = client.post(f"{root}/local-step", json=request)
+        assert legacy.status_code == 200, legacy.text
+        ego = legacy.json()["observations"][0]
+        assert set(ego) == {"ego", "nearby_vehicles", "radius_m"}
+        assert set(ego["nearby_vehicles"][0]) == {"vehicle", "distance_m"}
+        rich = client.post(
+            f"{root}/local-step",
+            json={**request, "expected_sequence": 4, "include_road_context": True},
+        )
+        assert rich.status_code == 200, rich.text
+        ego = rich.json()["observations"][0]
+        road = ego["driving_context"]["road"]
+        assert road["road_id"] and road["route_edge_ids"][-1] == road["destination_edge_id"]
+        assert road["vehicle_length_m"] > 0 and road["lane_speed_limit_mps"] > 0
+        assert road["lane_center_position_m"] is not None
+        for neighbor in ego["nearby_vehicles"]:
+            delta = neighbor["vehicle"]["speed_mps"] - ego["ego"]["speed_mps"]
+            assert neighbor["relative"]["speed_delta_mps"] == pytest.approx(delta)
         assert client.post(f"{root}/stop", json={}).status_code == 200
 
 
@@ -117,6 +138,7 @@ def test_image2road_runs_through_api_websocket_and_preserves_source_outputs(
         repository_root=REPOSITORY_ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=sumo_artifacts,
+        ephemeral_workspaces=True,
     )
 
     with TestClient(app) as client:
@@ -174,6 +196,20 @@ def test_image2road_runs_through_api_websocket_and_preserves_source_outputs(
 def test_occasional_accident_click_path_streams_lane_change_and_frozen_collisions(
     tmp_path: Path,
 ) -> None:
+    # The fixed scenario stages the accident first. L5 traffic enters at 60 s,
+    # waits for the second layout, then starts the detour at 63 s.
+    duration_ms = 120_000
+    second_phase_ms = 60_000
+    expected_collisions = {
+        "accident_actor_L0_0",
+        "accident_victim_L0_0",
+        "accident_follow_L0_0",
+    }
+
+    def stopped(vehicle: dict[str, object]) -> bool:
+        speed = vehicle["speed_mps"]
+        return isinstance(speed, (float, int)) and 0 <= speed < 0.5
+
     app = build_core_api(
         SCENARIO_PATH,
         repository_root=REPOSITORY_ROOT,
@@ -194,7 +230,7 @@ def test_occasional_accident_click_path_streams_lane_change_and_frozen_collision
                 "scene_name": "偶发事故",
                 "description": "固定事故台本",
                 "map_id": "mixed-automation-occasional-accident",
-                "duration_ms": 60_000,
+                "duration_ms": duration_ms,
                 "automation_demands": [
                     {"level": "L0", "vehicle_count": 6},
                     {"level": "L1", "vehicle_count": 3},
@@ -220,6 +256,9 @@ def test_occasional_accident_click_path_streams_lane_change_and_frozen_collision
 
         actor_lane_ids: set[str] = set()
         collision_ids: set[str] = set()
+        frozen_before_detour = False
+        l5_waited = False
+        last_ms = 0
         latest_vehicles: dict[str, dict[str, object]] = {}
         with client.websocket_connect(f"/api/v1/ws?experiment_id={experiment_id}") as websocket:
             assert websocket.receive_json()["type"] == "session.ready"
@@ -235,10 +274,17 @@ def test_occasional_accident_click_path_streams_lane_change_and_frozen_collision
             websocket.send_json(
                 _message(experiment_id, "experiment.speed.set", {"multiplier": 2.0})
             )
-            for _ in range(500):
+            # The broker can coalesce updates. Use the simulation clock, which
+            # also bounds the wait if the requested manoeuvre never occurs.
+            while last_ms < duration_ms:
                 message = websocket.receive_json()
+                assert message["type"] not in {"command.rejected", "error"}, message["payload"]
+                if message["type"] == "heartbeat.ping":
+                    pytest.fail(f"No vehicle updates for 15 s after simulated time {last_ms} ms")
                 if message["type"] != "vehicle.delta":
                     continue
+                assert last_ms < message["simulation_time_ms"] <= duration_ms
+                last_ms = message["simulation_time_ms"]
                 payload = message["payload"]
                 latest_vehicles = {
                     vehicle["vehicle_id"]: vehicle for vehicle in payload["vehicles"]
@@ -248,29 +294,27 @@ def test_occasional_accident_click_path_streams_lane_change_and_frozen_collision
                     actor_lane_ids.add(str(actor["lane_id"]))
                 collision_ids.update(payload["collision_vehicle_ids"])
                 l5 = latest_vehicles.get("accident_follow_L5_0")
-                if (
-                    "accident_follow_L0_0" in collision_ids
-                    and all(
-                        float(latest_vehicles[vehicle_id]["speed_mps"]) < 0.5
-                        for vehicle_id in collision_ids
-                    )
-                    and l5 is not None
-                    and l5["lane_id"] == "right_exit_0"
-                ):
+                if l5 is not None:
+                    assert last_ms > second_phase_ms
+                    if last_ms < 63_000:
+                        assert stopped(l5)
+                        l5_waited = True
+                frozen = collision_ids == expected_collisions and all(
+                    stopped(latest_vehicles[vehicle_id]) for vehicle_id in collision_ids
+                )
+                if frozen and last_ms < second_phase_ms:
+                    frozen_before_detour = True
+                if frozen and l5 is not None and l5["lane_id"] == "right_exit_0":
                     break
             websocket.send_json(
                 _message(experiment_id, "experiment.stop", {"reason": "TEST_COMPLETE"})
             )
 
     assert {"road_curve_0", "road_curve_1"} <= actor_lane_ids
-    assert {
-        "accident_actor_L0_0",
-        "accident_victim_L0_0",
-        "accident_follow_L0_0",
-    } == collision_ids
-    assert all(
-        float(latest_vehicles[vehicle_id]["speed_mps"]) < 0.5 for vehicle_id in collision_ids
-    )
+    assert frozen_before_detour
+    assert l5_waited
+    assert collision_ids == expected_collisions
+    assert all(stopped(latest_vehicles[vehicle_id]) for vehicle_id in collision_ids)
     assert latest_vehicles["accident_follow_L5_0"]["lane_id"] == "right_exit_0"
     assert "accident_follow_L1_0" not in collision_ids
     assert "accident_follow_L3_0" not in collision_ids

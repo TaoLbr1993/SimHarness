@@ -1,5 +1,81 @@
 components:
   schemas:
+    ActiveExperimentView:
+      additionalProperties: false
+      description: Public metadata for reconnecting; never expose a session config
+        or a run path.
+      properties:
+        agent_status:
+          default: idle
+          enum:
+          - idle
+          - running
+          - pausing
+          - paused
+          - stopping
+          - stopped
+          - failed
+          title: Agent Status
+          type: string
+        configuration_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Configuration Id
+        experiment_id:
+          format: uuid
+          title: Experiment Id
+          type: string
+        external_stepping:
+          default: false
+          title: External Stepping
+          type: boolean
+        latest_sequence:
+          default: 0
+          minimum: 0.0
+          title: Latest Sequence
+          type: integer
+        map_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Map Id
+        run_kind:
+          $ref: '#/components/schemas/SimulationRunKind'
+          default: simulation
+        scenario_id:
+          anyOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+          title: Scenario Id
+        simulation_time_ms:
+          minimum: 0.0
+          title: Simulation Time Ms
+          type: integer
+        speed_multiplier:
+          exclusiveMinimum: 0.0
+          title: Speed Multiplier
+          type: number
+        status:
+          $ref: '#/components/schemas/ExperimentStatus'
+        workspace_id:
+          format: uuid
+          title: Workspace Id
+          type: string
+        workspace_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Workspace Name
+      required:
+      - experiment_id
+      - workspace_id
+      - status
+      - simulation_time_ms
+      - speed_multiplier
+      title: ActiveExperimentView
+      type: object
     AgentApiCreateRequest:
       additionalProperties: false
       properties:
@@ -91,6 +167,63 @@ components:
       - updated_at
       title: AgentApiView
       type: object
+    ArchivedSession:
+      additionalProperties: false
+      properties:
+        first_sequence:
+          anyOf:
+          - minimum: 0.0
+            type: integer
+          - type: 'null'
+          title: First Sequence
+        first_time_ms:
+          anyOf:
+          - minimum: 0.0
+            type: integer
+          - type: 'null'
+          title: First Time Ms
+        group_names:
+          default: []
+          items:
+            type: string
+          title: Group Names
+          type: array
+        last_sequence:
+          anyOf:
+          - minimum: 0.0
+            type: integer
+          - type: 'null'
+          title: Last Sequence
+        last_time_ms:
+          anyOf:
+          - minimum: 0.0
+            type: integer
+          - type: 'null'
+          title: Last Time Ms
+        record_count:
+          minimum: 0.0
+          title: Record Count
+          type: integer
+        session_id:
+          format: uuid
+          title: Session Id
+          type: string
+        started_at:
+          anyOf:
+          - format: date-time
+            type: string
+          - type: 'null'
+          title: Started At
+        unreadable_count:
+          default: 0
+          minimum: 0.0
+          title: Unreadable Count
+          type: integer
+      required:
+      - session_id
+      - record_count
+      title: ArchivedSession
+      type: object
     AutomationDemand:
       additionalProperties: false
       description: Exact number of generated vehicles for one supported automation
@@ -138,6 +271,32 @@ components:
       - file
       title: Body_import_map_api_v1_maps_import_post
       type: object
+    BrakePulse:
+      additionalProperties: false
+      description: Apply a speed request to lead during [start_ms, end_ms), then release
+        it.
+      properties:
+        end_ms:
+          exclusiveMinimum: 50.0
+          multipleOf: 50.0
+          title: End Ms
+          type: integer
+        speed_mps:
+          maximum: 35.0
+          minimum: 0.0
+          title: Speed Mps
+          type: number
+        start_ms:
+          minimum: 50.0
+          multipleOf: 50.0
+          title: Start Ms
+          type: integer
+      required:
+      - start_ms
+      - end_ms
+      - speed_mps
+      title: BrakePulse
+      type: object
     CarlaFrame:
       additionalProperties: false
       properties:
@@ -167,6 +326,54 @@ components:
       - DISABLED
       title: ComponentStatus
       type: string
+    DecisionArchiveSessions:
+      additionalProperties: false
+      properties:
+        experiment_id:
+          anyOf:
+          - format: uuid
+            type: string
+          - type: 'null'
+          title: Experiment Id
+        items:
+          default: []
+          items:
+            $ref: '#/components/schemas/ArchivedSession'
+          title: Items
+          type: array
+        next_offset:
+          anyOf:
+          - minimum: 1.0
+            type: integer
+          - type: 'null'
+          title: Next Offset
+        run_id:
+          pattern: ^[0-9]{4}(?:-[0-9]{2}){5}$
+          title: Run Id
+          type: string
+        schema_version:
+          const: '1.0'
+          default: '1.0'
+          title: Schema Version
+          type: string
+        storage_warning:
+          default: false
+          title: Storage Warning
+          type: boolean
+        total:
+          default: 0
+          minimum: 0.0
+          title: Total
+          type: integer
+        workspace_id:
+          format: uuid
+          title: Workspace Id
+          type: string
+      required:
+      - run_id
+      - workspace_id
+      title: DecisionArchiveSessions
+      type: object
     DecisionInputPreview:
       properties:
         truncated:
@@ -406,6 +613,25 @@ components:
       - payload
       title: DomainEvent
       type: object
+    DrivingContext:
+      additionalProperties: false
+      properties:
+        follower_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Follower Id
+        leader_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Leader Id
+        road:
+          anyOf:
+          - $ref: '#/components/schemas/VehicleRoadContext'
+          - type: 'null'
+      title: DrivingContext
+      type: object
     EventSeverity:
       enum:
       - INFO
@@ -523,6 +749,10 @@ components:
           minimum: 0.0
           title: Expected Sequence
           type: integer
+        include_road_context:
+          default: false
+          title: Include Road Context
+          type: boolean
         radius_m:
           exclusiveMinimum: 0.0
           title: Radius M
@@ -696,6 +926,775 @@ components:
       title: HealthResponse
       type: object
     JsonValue: {}
+    LabDecision:
+      additionalProperties: false
+      description: Decision from the preceding observation, applied on the transition
+        into this frame.
+      properties:
+        acceleration_mps2:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Acceleration Mps2
+        desired_gap_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Desired Gap M
+        influence_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Observed vehicle prompting anticipation or a merge response.
+          title: Influence Id
+        lane_change:
+          anyOf:
+          - enum:
+            - LEFT
+            - RIGHT
+            type: string
+          - type: 'null'
+          title: Lane Change
+        leader_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Leader Id
+        observed_gap_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Observed Gap M
+        observed_ms:
+          title: Observed Ms
+          type: integer
+        reason:
+          enum:
+          - native
+          - accelerate
+          - cruise
+          - speed_limit
+          - follow
+          - brake
+          - stop
+          - yield_engine
+          - idm_follow
+          - stopping_distance
+          - jerk_limit
+          - anticipate
+          - queue_follow
+          - queue_start
+          - make_space
+          - waiting
+          - agent
+          - yield_merge
+          title: Reason
+          type: string
+        rejected:
+          default: false
+          title: Rejected
+          type: boolean
+        speed_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Speed Mps
+        stop_requested:
+          default: false
+          title: Stop Requested
+          type: boolean
+        target_speed_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Target Speed Mps
+      required:
+      - reason
+      - observed_ms
+      title: LabDecision
+      type: object
+    LabDifference:
+      additionalProperties: false
+      description: Largest absolute paired speed difference at an observed post-handoff
+        time.
+      properties:
+        delta_mps:
+          title: Delta Mps
+          type: number
+        driver:
+          enum:
+          - native
+          - balanced
+          - eco
+          - swift
+          - idm
+          - defensive
+          - smooth
+          - preview
+          - queue
+          - merge_assist
+          - yield_merge
+          - agent
+          title: Driver
+          type: string
+        driver_speed_mps:
+          title: Driver Speed Mps
+          type: number
+        native_speed_mps:
+          title: Native Speed Mps
+          type: number
+        time_ms:
+          title: Time Ms
+          type: integer
+      required:
+      - driver
+      - time_ms
+      - native_speed_mps
+      - driver_speed_mps
+      - delta_mps
+      title: LabDifference
+      type: object
+    LabEpisode:
+      additionalProperties: false
+      properties:
+        driver:
+          enum:
+          - native
+          - balanced
+          - eco
+          - swift
+          - idm
+          - defensive
+          - smooth
+          - preview
+          - queue
+          - merge_assist
+          - yield_merge
+          - agent
+          title: Driver
+          type: string
+        events:
+          items:
+            $ref: '#/components/schemas/LabEvent'
+          title: Events
+          type: array
+        experiment_id:
+          format: uuid
+          title: Experiment Id
+          type: string
+        metrics:
+          $ref: '#/components/schemas/LabMetrics'
+        samples:
+          items:
+            $ref: '#/components/schemas/LabSample'
+          title: Samples
+          type: array
+      required:
+      - driver
+      - experiment_id
+      - metrics
+      - events
+      - samples
+      title: LabEpisode
+      type: object
+    LabEvent:
+      additionalProperties: false
+      properties:
+        kind:
+          enum:
+          - handoff
+          - pulse_start
+          - pulse_end
+          - hard_brake
+          - closest
+          - min_ttc
+          - slowest
+          - control_rejected
+          - opposite_acceleration
+          - leader_change
+          - departed
+          - peak_braking
+          - collision
+          - wave_min
+          - merged
+          - crossed
+          - green
+          - idm_follow
+          - stopping_distance
+          - jerk_limit
+          - anticipate
+          - queue_follow
+          - queue_start
+          - make_space
+          title: Kind
+          type: string
+        speed_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Speed Mps
+        time_ms:
+          title: Time Ms
+          type: integer
+        vehicle_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Vehicle Id
+      required:
+      - kind
+      - time_ms
+      title: LabEvent
+      type: object
+    LabIndex:
+      additionalProperties: false
+      properties:
+        active:
+          anyOf:
+          - $ref: '#/components/schemas/LabJob'
+          - type: 'null'
+        defaults:
+          $ref: '#/components/schemas/LabSpec'
+        recent:
+          items:
+            $ref: '#/components/schemas/LabJob'
+          title: Recent
+          type: array
+      required:
+      - defaults
+      - active
+      - recent
+      title: LabIndex
+      type: object
+    LabJob:
+      additionalProperties: false
+      properties:
+        completed_metrics:
+          additionalProperties:
+            $ref: '#/components/schemas/LabMetrics'
+          propertyNames:
+            enum:
+            - native
+            - balanced
+            - eco
+            - swift
+            - idm
+            - defensive
+            - smooth
+            - preview
+            - queue
+            - merge_assist
+            - yield_merge
+            - agent
+          title: Completed Metrics
+          type: object
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        driver:
+          anyOf:
+          - enum:
+            - native
+            - balanced
+            - eco
+            - swift
+            - idm
+            - defensive
+            - smooth
+            - preview
+            - queue
+            - merge_assist
+            - yield_merge
+            - agent
+            type: string
+          - type: 'null'
+          title: Driver
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        progress:
+          maximum: 1.0
+          minimum: 0.0
+          title: Progress
+          type: number
+        report_id:
+          format: uuid
+          title: Report Id
+          type: string
+        spec:
+          $ref: '#/components/schemas/LabSpec'
+        state:
+          enum:
+          - running
+          - saving
+          - cancelling
+          - cancelled
+          - completed
+          - failed
+          title: State
+          type: string
+      required:
+      - report_id
+      - created_at
+      - spec
+      - state
+      - progress
+      title: LabJob
+      type: object
+    LabMetrics:
+      additionalProperties: false
+      description: Gap and TTC use the same-lane reference leader regardless of policy
+        sensing range.
+      properties:
+        collisions:
+          description: Whether ego was reported in a collision (0/1)
+          maximum: 1.0
+          minimum: 0.0
+          title: Collisions
+          type: integer
+        controls:
+          title: Controls
+          type: integer
+        decisions:
+          title: Decisions
+          type: integer
+        distance_m:
+          title: Distance M
+          type: number
+        hard_brakes:
+          title: Hard Brakes
+          type: integer
+        mean_speed_mps:
+          title: Mean Speed Mps
+          type: number
+        min_gap_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Min Gap M
+        min_ttc_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Min Ttc S
+        observed_ms:
+          title: Observed Ms
+          type: integer
+        peak_braking_mps2:
+          title: Peak Braking Mps2
+          type: number
+        rejected:
+          title: Rejected
+          type: integer
+        risk_ms:
+          title: Risk Ms
+          type: integer
+        rms_jerk_mps3:
+          anyOf:
+          - minimum: 0.0
+            type: number
+          - type: 'null'
+          description: RMS rate of change of actual acceleration on consecutive post-handoff
+            ticks.
+          title: Rms Jerk Mps3
+        stopped_ms:
+          title: Stopped Ms
+          type: integer
+      required:
+      - observed_ms
+      - distance_m
+      - mean_speed_mps
+      - peak_braking_mps2
+      - hard_brakes
+      - collisions
+      - stopped_ms
+      - min_gap_m
+      - min_ttc_s
+      - risk_ms
+      - decisions
+      - controls
+      - rejected
+      title: LabMetrics
+      type: object
+    LabOrigin:
+      additionalProperties: false
+      description: Reference a prior episode by identity. No paths or arbitrary command
+        arrays.
+      properties:
+        driver:
+          enum:
+          - native
+          - balanced
+          - eco
+          - swift
+          - idm
+          - defensive
+          - smooth
+          - preview
+          - queue
+          - merge_assist
+          - yield_merge
+          - agent
+          title: Driver
+          type: string
+        report_id:
+          format: uuid
+          title: Report Id
+          type: string
+      required:
+      - report_id
+      - driver
+      title: LabOrigin
+      type: object
+    LabReference:
+      additionalProperties: false
+      properties:
+        decision_ms:
+          title: Decision Ms
+          type: integer
+        driver:
+          enum:
+          - native
+          - balanced
+          - eco
+          - swift
+          - idm
+          - defensive
+          - smooth
+          - preview
+          - queue
+          - merge_assist
+          - yield_merge
+          - agent
+          title: Driver
+          type: string
+        duration_ms:
+          title: Duration Ms
+          type: integer
+        metrics:
+          $ref: '#/components/schemas/LabMetrics'
+        radius_m:
+          title: Radius M
+          type: number
+        samples:
+          items:
+            $ref: '#/components/schemas/LabReferencePoint'
+          title: Samples
+          type: array
+      required:
+      - driver
+      - duration_ms
+      - radius_m
+      - decision_ms
+      - metrics
+      - samples
+      title: LabReference
+      type: object
+    LabReferencePoint:
+      additionalProperties: false
+      description: Only chart values from a parent, excluding its own history and
+        the wider scene.
+      properties:
+        acceleration_mps2:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Acceleration Mps2
+        gap_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Gap M
+        speed_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Speed Mps
+        time_ms:
+          title: Time Ms
+          type: integer
+        ttc_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Ttc S
+      required:
+      - time_ms
+      - speed_mps
+      - acceleration_mps2
+      - gap_m
+      - ttc_s
+      title: LabReferencePoint
+      type: object
+    LabReport:
+      additionalProperties: false
+      properties:
+        created_at:
+          format: date-time
+          title: Created At
+          type: string
+        differences:
+          default: []
+          items:
+            $ref: '#/components/schemas/LabDifference'
+          title: Differences
+          type: array
+        episodes:
+          items:
+            $ref: '#/components/schemas/LabEpisode'
+          title: Episodes
+          type: array
+        network:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          title: Network
+          type: object
+        prefix_matches:
+          title: Prefix Matches
+          type: boolean
+        reference:
+          anyOf:
+          - $ref: '#/components/schemas/LabReference'
+          - type: 'null'
+        report_id:
+          format: uuid
+          title: Report Id
+          type: string
+        schema_version:
+          const: '1.0'
+          default: '1.0'
+          title: Schema Version
+          type: string
+        spec:
+          $ref: '#/components/schemas/LabSpec'
+        step_ms:
+          title: Step Ms
+          type: integer
+      required:
+      - report_id
+      - created_at
+      - spec
+      - step_ms
+      - prefix_matches
+      - network
+      - episodes
+      title: LabReport
+      type: object
+    LabSample:
+      additionalProperties: false
+      properties:
+        acceleration_mps2:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Acceleration Mps2
+        collision:
+          default: false
+          title: Collision
+          type: boolean
+        decision:
+          $ref: '#/components/schemas/LabDecision'
+        distance_m:
+          title: Distance M
+          type: number
+        gap_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Gap M
+        lead_rejected:
+          default: false
+          title: Lead Rejected
+          type: boolean
+        lead_speed_request_mps:
+          anyOf:
+          - minimum: 0.0
+            type: number
+          - type: 'null'
+          title: Lead Speed Request Mps
+        leader_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Leader Id
+        observed_ids:
+          items:
+            type: string
+          title: Observed Ids
+          type: array
+        opposite_acceleration:
+          default: false
+          title: Opposite Acceleration
+          type: boolean
+        radius_m:
+          anyOf:
+          - exclusiveMinimum: 0.0
+            type: number
+          - type: 'null'
+          title: Radius M
+        sequence:
+          title: Sequence
+          type: integer
+        signals:
+          additionalProperties:
+            type: string
+          title: Signals
+          type: object
+        speed_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Speed Mps
+        time_ms:
+          title: Time Ms
+          type: integer
+        ttc_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Ttc S
+        vehicles:
+          items:
+            $ref: '#/components/schemas/LabVehicle'
+          title: Vehicles
+          type: array
+      required:
+      - time_ms
+      - sequence
+      - vehicles
+      - signals
+      - speed_mps
+      - acceleration_mps2
+      - distance_m
+      - leader_id
+      - gap_m
+      - ttc_s
+      - observed_ids
+      - decision
+      title: LabSample
+      type: object
+    LabSpec:
+      additionalProperties: false
+      description: Run the same demand for each driver. Only the ego receives policy
+        commands.
+      properties:
+        branch_ms:
+          minimum: 0.0
+          multipleOf: 50.0
+          title: Branch Ms
+          type: integer
+        decision_ms:
+          maximum: 2000.0
+          minimum: 50.0
+          multipleOf: 50.0
+          title: Decision Ms
+          type: integer
+        drivers:
+          items:
+            enum:
+            - native
+            - balanced
+            - eco
+            - swift
+            - idm
+            - defensive
+            - smooth
+            - preview
+            - queue
+            - merge_assist
+            - yield_merge
+            - agent
+            type: string
+          maxItems: 6
+          minItems: 2
+          title: Drivers
+          type: array
+        duration_ms:
+          maximum: 40000.0
+          minimum: 1000.0
+          multipleOf: 50.0
+          title: Duration Ms
+          type: integer
+        engine:
+          enum:
+          - sumo
+          - highway
+          title: Engine
+          type: string
+        origin:
+          anyOf:
+          - $ref: '#/components/schemas/LabOrigin'
+          - type: 'null'
+        pulse:
+          anyOf:
+          - $ref: '#/components/schemas/BrakePulse'
+          - type: 'null'
+        radius_m:
+          maximum: 300.0
+          minimum: 5.0
+          title: Radius M
+          type: number
+        scene:
+          enum:
+          - lab-brake-wave
+          - lab-merge
+          - lab-signal
+          title: Scene
+          type: string
+        schema_version:
+          const: '1.0'
+          default: '1.0'
+          title: Schema Version
+          type: string
+      required:
+      - scene
+      - engine
+      - drivers
+      - duration_ms
+      - branch_ms
+      - radius_m
+      - decision_ms
+      title: LabSpec
+      type: object
+    LabVehicle:
+      additionalProperties: false
+      description: A display pose from the traffic engine, in the same XY space as
+        the lane geometry.
+      properties:
+        heading_rad:
+          title: Heading Rad
+          type: number
+        lane_id:
+          title: Lane Id
+          type: string
+        length_m:
+          title: Length M
+          type: number
+        speed_mps:
+          title: Speed Mps
+          type: number
+        vehicle_id:
+          title: Vehicle Id
+          type: string
+        x_m:
+          title: X M
+          type: number
+        y_m:
+          title: Y M
+          type: number
+      required:
+      - vehicle_id
+      - x_m
+      - y_m
+      - heading_rad
+      - length_m
+      - speed_mps
+      - lane_id
+      title: LabVehicle
+      type: object
     LaneChangeDirection:
       enum:
       - NONE
@@ -1005,6 +2004,10 @@ components:
           minimum: 0.0
           title: Distance M
           type: number
+        relative:
+          anyOf:
+          - $ref: '#/components/schemas/RelativeMotion'
+          - type: 'null'
         vehicle:
           $ref: '#/components/schemas/VehicleState'
       required:
@@ -1051,6 +2054,155 @@ components:
       - components
       title: ReadinessResponse
       type: object
+    RelativeMotion:
+      additionalProperties: false
+      properties:
+        bumper_gap_m:
+          anyOf:
+          - minimum: 0.0
+            type: number
+          - type: 'null'
+          title: Bumper Gap M
+        same_lane_offset_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Same Lane Offset M
+        speed_delta_mps:
+          title: Speed Delta Mps
+          type: number
+      required:
+      - speed_delta_mps
+      title: RelativeMotion
+      type: object
+    ReplayMoment:
+      additionalProperties: false
+      properties:
+        acceleration_mps2:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Acceleration Mps2
+        end_ms:
+          minimum: 0.0
+          title: End Ms
+          type: integer
+        kind:
+          enum:
+          - brake
+          - stop
+          - collision
+          title: Kind
+          type: string
+        sequence:
+          minimum: 0.0
+          title: Sequence
+          type: integer
+        simulation_time_ms:
+          minimum: 0.0
+          title: Simulation Time Ms
+          type: integer
+        speed_mps:
+          anyOf:
+          - minimum: 0.0
+            type: number
+          - type: 'null'
+          title: Speed Mps
+        start_ms:
+          minimum: 0.0
+          title: Start Ms
+          type: integer
+        vehicle_id:
+          maxLength: 200
+          minLength: 1
+          title: Vehicle Id
+          type: string
+      required:
+      - kind
+      - vehicle_id
+      - sequence
+      - simulation_time_ms
+      - start_ms
+      - end_ms
+      title: ReplayMoment
+      type: object
+    ReplayMoments:
+      additionalProperties: false
+      properties:
+        brakes:
+          minimum: 0.0
+          title: Brakes
+          type: integer
+        collision_data:
+          title: Collision Data
+          type: boolean
+        collisions:
+          minimum: 0.0
+          title: Collisions
+          type: integer
+        duration_ms:
+          minimum: 0.0
+          title: Duration Ms
+          type: integer
+        experiment_id:
+          format: uuid
+          title: Experiment Id
+          type: string
+        frames:
+          minimum: 0.0
+          title: Frames
+          type: integer
+        items:
+          default: []
+          items:
+            $ref: '#/components/schemas/ReplayMoment'
+          title: Items
+          type: array
+        limit:
+          maximum: 100.0
+          minimum: 1.0
+          title: Limit
+          type: integer
+        matched_frames:
+          minimum: 0.0
+          title: Matched Frames
+          type: integer
+        run_id:
+          pattern: ^[0-9]{4}(?:-[0-9]{2}){5}$
+          title: Run Id
+          type: string
+        schema_version:
+          const: '1.0'
+          default: '1.0'
+          title: Schema Version
+          type: string
+        stops:
+          minimum: 0.0
+          title: Stops
+          type: integer
+        vehicle_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Vehicle Id
+        workspace_id:
+          format: uuid
+          title: Workspace Id
+          type: string
+      required:
+      - run_id
+      - experiment_id
+      - workspace_id
+      - frames
+      - matched_frames
+      - duration_ms
+      - collision_data
+      - brakes
+      - stops
+      - collisions
+      - limit
+      title: ReplayMoments
+      type: object
     SessionBinding:
       additionalProperties: false
       properties:
@@ -1058,6 +2210,12 @@ components:
           default: false
           title: All Vehicles
           type: boolean
+        decision_interval_ms:
+          default: 0
+          maximum: 2147483647.0
+          minimum: 0.0
+          title: Decision Interval Ms
+          type: integer
         kind:
           default: api
           enum:
@@ -1075,6 +2233,12 @@ components:
           minLength: 1
           title: Name
           type: string
+        observation_radius_m:
+          anyOf:
+          - exclusiveMinimum: 0.0
+            type: number
+          - type: 'null'
+          title: Observation Radius M
         skills:
           default: []
           items:
@@ -1128,6 +2292,12 @@ components:
           minItems: 1
           title: Bindings
           type: array
+        max_parallel_groups:
+          default: 1
+          maximum: 16.0
+          minimum: 1.0
+          title: Max Parallel Groups
+          type: integer
         max_steps:
           default: 100
           maximum: 1000000.0
@@ -1880,9 +3050,29 @@ components:
       type: object
     VehicleInputPreview:
       properties:
+        destination_edge_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Destination Edge Id
+        follower_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Follower Id
         lane_id:
           title: Lane Id
           type: string
+        lane_speed_limit_mps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lane Speed Limit Mps
+        leader_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Leader Id
         memory_steps:
           anyOf:
           - type: integer
@@ -1929,6 +3119,10 @@ components:
     VehicleObservation:
       additionalProperties: false
       properties:
+        driving_context:
+          anyOf:
+          - $ref: '#/components/schemas/DrivingContext'
+          - type: 'null'
         ego:
           $ref: '#/components/schemas/VehicleState'
         nearby_vehicles:
@@ -1945,6 +3139,56 @@ components:
       - ego
       - radius_m
       title: VehicleObservation
+      type: object
+    VehicleRoadContext:
+      additionalProperties: false
+      description: Engine observations in the direction of travel on the current lane.
+      properties:
+        destination_edge_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Destination Edge Id
+        lane_center_position_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Lane Center Position M
+        lane_speed_limit_mps:
+          anyOf:
+          - minimum: 0.0
+            type: number
+          - type: 'null'
+          title: Lane Speed Limit Mps
+        left_lane_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Left Lane Id
+        right_lane_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Right Lane Id
+        road_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Road Id
+        route_edge_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Route Edge Ids
+        vehicle_length_m:
+          anyOf:
+          - exclusiveMinimum: 0.0
+            type: number
+          - type: 'null'
+          title: Vehicle Length M
+      title: VehicleRoadContext
       type: object
     VehicleState:
       additionalProperties: false
@@ -2260,6 +3504,22 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: Create Experiment
+  /api/v1/experiments/active:
+    get:
+      description: List prepared and live experiments on this backend, across all
+        workspaces.
+      operationId: active_experiments_api_v1_experiments_active_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ActiveExperimentView'
+                title: Response Active Experiments Api V1 Experiments Active Get
+                type: array
+          description: Successful Response
+      summary: Active Experiments
   /api/v1/experiments/{experiment_id}:
     get:
       operationId: get_experiment_api_v1_experiments__experiment_id__get
@@ -2738,6 +3998,141 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
           description: Successful Response
       summary: Health
+  /api/v1/lab:
+    get:
+      operationId: comparisons_api_v1_lab_get
+      parameters:
+      - in: query
+        name: limit
+        required: false
+        schema:
+          default: 12
+          maximum: 50
+          minimum: 1
+          title: Limit
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabIndex'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Comparisons
+      tags:
+      - strategy-lab
+  /api/v1/lab/reports:
+    post:
+      operationId: run_comparison_api_v1_lab_reports_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LabSpec'
+        required: true
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabJob'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Run Comparison
+      tags:
+      - strategy-lab
+  /api/v1/lab/reports/{report_id}:
+    get:
+      operationId: comparison_report_api_v1_lab_reports__report_id__get
+      parameters:
+      - in: path
+        name: report_id
+        required: true
+        schema:
+          format: uuid
+          title: Report Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabReport'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Comparison Report
+      tags:
+      - strategy-lab
+  /api/v1/lab/reports/{report_id}/cancel:
+    post:
+      operationId: cancel_comparison_api_v1_lab_reports__report_id__cancel_post
+      parameters:
+      - in: path
+        name: report_id
+        required: true
+        schema:
+          format: uuid
+          title: Report Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabJob'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Cancel Comparison
+      tags:
+      - strategy-lab
+  /api/v1/lab/reports/{report_id}/status:
+    get:
+      operationId: comparison_status_api_v1_lab_reports__report_id__status_get
+      parameters:
+      - in: path
+        name: report_id
+        required: true
+        schema:
+          format: uuid
+          title: Report Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabJob'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Comparison Status
+      tags:
+      - strategy-lab
   /api/v1/maps:
     get:
       operationId: maps_api_v1_maps_get
@@ -2951,6 +4346,190 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: Get Simulation
+  /api/v1/simulations/{run_id}/agent-sessions:
+    get:
+      operationId: archived_agent_sessions_api_v1_simulations__run_id__agent_sessions_get
+      parameters:
+      - in: path
+        name: run_id
+        required: true
+        schema:
+          title: Run Id
+          type: string
+      - in: query
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      - in: query
+        name: offset
+        required: false
+        schema:
+          default: 0
+          minimum: 0
+          title: Offset
+          type: integer
+      - in: query
+        name: limit
+        required: false
+        schema:
+          default: 20
+          maximum: 50
+          minimum: 1
+          title: Limit
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionArchiveSessions'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Archived Agent Sessions
+      tags:
+      - decision-archive
+  /api/v1/simulations/{run_id}/agent-sessions/{session_id}/decisions:
+    get:
+      operationId: archived_agent_decisions_api_v1_simulations__run_id__agent_sessions__session_id__decisions_get
+      parameters:
+      - in: path
+        name: run_id
+        required: true
+        schema:
+          title: Run Id
+          type: string
+      - in: path
+        name: session_id
+        required: true
+        schema:
+          format: uuid
+          title: Session Id
+          type: string
+      - in: query
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      - in: query
+        name: group_name
+        required: false
+        schema:
+          anyOf:
+          - maxLength: 80
+            minLength: 1
+            type: string
+          - type: 'null'
+          title: Group Name
+      - in: query
+        name: at_ms
+        required: false
+        schema:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          title: At Ms
+      - in: query
+        name: at_sequence
+        required: false
+        schema:
+          anyOf:
+          - minimum: 0
+            type: integer
+          - type: 'null'
+          title: At Sequence
+      - in: query
+        name: before_id
+        required: false
+        schema:
+          anyOf:
+          - minimum: 1
+            type: integer
+          - type: 'null'
+          title: Before Id
+      - in: query
+        name: limit
+        required: false
+        schema:
+          default: 20
+          maximum: 50
+          minimum: 1
+          title: Limit
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionPage'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Archived Agent Decisions
+      tags:
+      - decision-archive
+  /api/v1/simulations/{run_id}/agent-sessions/{session_id}/decisions/{record_id}:
+    get:
+      operationId: archived_agent_decision_api_v1_simulations__run_id__agent_sessions__session_id__decisions__record_id__get
+      parameters:
+      - in: path
+        name: run_id
+        required: true
+        schema:
+          title: Run Id
+          type: string
+      - in: path
+        name: session_id
+        required: true
+        schema:
+          format: uuid
+          title: Session Id
+          type: string
+      - in: path
+        name: record_id
+        required: true
+        schema:
+          maximum: 2147483647
+          minimum: 1
+          title: Record Id
+          type: integer
+      - in: query
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DecisionRecord'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Archived Agent Decision
+      tags:
+      - decision-archive
   /api/v1/simulations/{run_id}/export:
     get:
       operationId: export_simulation_api_v1_simulations__run_id__export_get
@@ -2971,6 +4550,96 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: Export Simulation
+  /api/v1/simulations/{run_id}/moments:
+    get:
+      operationId: get_replay_moments_api_v1_simulations__run_id__moments_get
+      parameters:
+      - in: path
+        name: run_id
+        required: true
+        schema:
+          title: Run Id
+          type: string
+      - in: query
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      - in: query
+        name: vehicle_id
+        required: false
+        schema:
+          anyOf:
+          - maxLength: 200
+            minLength: 1
+            type: string
+          - type: 'null'
+          title: Vehicle Id
+      - in: query
+        name: brake_mps2
+        required: false
+        schema:
+          default: 3.0
+          exclusiveMinimum: 0
+          maximum: 50
+          title: Brake Mps2
+          type: number
+      - in: query
+        name: brake_ms
+        required: false
+        schema:
+          default: 200
+          maximum: 60000
+          minimum: 1
+          title: Brake Ms
+          type: integer
+      - in: query
+        name: stop_mps
+        required: false
+        schema:
+          default: 0.3
+          maximum: 5
+          minimum: 0
+          title: Stop Mps
+          type: number
+      - in: query
+        name: stop_ms
+        required: false
+        schema:
+          default: 1000
+          maximum: 600000
+          minimum: 1
+          title: Stop Ms
+          type: integer
+      - description: Maximum returned per kind
+        in: query
+        name: limit
+        required: false
+        schema:
+          default: 20
+          description: Maximum returned per kind
+          maximum: 100
+          minimum: 1
+          title: Limit
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReplayMoments'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Get Replay Moments
+      tags:
+      - replay
   /api/v1/simulations/{run_id}/network:
     get:
       operationId: get_simulation_network_api_v1_simulations__run_id__network_get
@@ -3225,6 +4894,65 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
           description: Validation Error
       summary: Delete Agent Asset
+  /api/v1/workspaces/{workspace_id}/agent-config:
+    get:
+      operationId: get_agent_config_api_v1_workspaces__workspace_id__agent_config_get
+      parameters:
+      - in: path
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/SessionConfig'
+                - type: 'null'
+                title: Response Get Agent Config Api V1 Workspaces  Workspace Id  Agent
+                  Config Get
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Get Agent Config
+    put:
+      operationId: save_agent_config_api_v1_workspaces__workspace_id__agent_config_put
+      parameters:
+      - in: path
+        name: workspace_id
+        required: true
+        schema:
+          format: uuid
+          title: Workspace Id
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionConfig'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionConfig'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Save Agent Config
   /api/v1/workspaces/{workspace_id}/overview:
     get:
       operationId: workspace_overview_api_v1_workspaces__workspace_id__overview_get

@@ -29,6 +29,8 @@ class ControlGroup(SessionModel):
     model: ModelSettings
     vehicle_ids: tuple[str, ...] = ()
     all_vehicles: bool = False
+    observation_radius_m: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    decision_interval_ms: int = Field(default=0, ge=0, le=2147483647)
     memory: MemorySettings = Field(default_factory=MemorySettings)
     skills: tuple[str, ...] = ()
 
@@ -36,6 +38,7 @@ class ControlGroup(SessionModel):
 class AgentSessionConfig(SessionModel):
     bindings: tuple[ControlGroup, ...]
     observation_radius_m: float = 100
+    max_parallel_groups: int = Field(default=1, ge=1, le=16)
     max_steps: int = 100
     step_delay_s: float = 0
 

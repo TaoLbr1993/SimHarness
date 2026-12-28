@@ -65,3 +65,19 @@ def test_runner_close_cancels_background_poll_without_leaking_task() -> None:
         await runner.close()
 
     asyncio.run(exercise())
+
+
+def test_terminal_experiments_exit_the_poll_loop_even_in_external_mode() -> None:
+    async def exercise() -> None:
+        for external in (True, False):
+            for status in (ExperimentStatus.COMPLETED, ExperimentStatus.FAILED):
+                manager = FakeManager(status)
+                manager.external_stepping = external
+                runner = SimulationRunner(manager)
+                runner.start()
+                assert runner._task is not None
+                await asyncio.wait_for(runner._task, 1)
+                assert manager.ticks == 0
+                await runner.close()
+
+    asyncio.run(exercise())

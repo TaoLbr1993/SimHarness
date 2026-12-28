@@ -1,0 +1,16 @@
+# Run without model credentials. Both commands use the same local driver.
+# simharness run --config configs/headless.rules.yaml
+# simharness lab --agent-config configs/headless.rules.yaml
+schema_version: '1.0'
+map_id: lab-brake-wave
+engine: sumo
+max_steps: 160
+observation_radius_m: 100
+bindings:
+  - name: city_driver
+    # Also available: EcoDriver, SwiftDriver, IdmDriver, DefensiveDriver, SmoothDriver,
+    # PreviewDriver, QueueDriver and MergeAssistDriver. See headless.policy-fleet.yaml.
+    wrapper: trafficverse.agent_harness.models.rules:BalancedDriver
+    # In the lab this single driver controls ego. The lab sets the radius and interval.
+    vehicle_ids: [ego]
+    decision_interval_ms: 0

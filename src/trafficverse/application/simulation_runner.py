@@ -59,9 +59,10 @@ class SimulationRunner:
         self._task = None
 
     async def step_if_running(self) -> bool:
-        if self._manager.external_stepping:
-            return False
-        if await self._manager.get_status() is not ExperimentStatus.RUNNING:
+        return await self._step(await self._manager.get_status())
+
+    async def _step(self, status: ExperimentStatus) -> bool:
+        if self._manager.external_stepping or status is not ExperimentStatus.RUNNING:
             return False
         await self._manager.run_tick()
         return True
@@ -69,7 +70,10 @@ class SimulationRunner:
     async def _run(self) -> None:
         while not self._closed:
             started = time.monotonic()
-            advanced = await self.step_if_running()
+            status = await self._manager.get_status()
+            if status in {ExperimentStatus.COMPLETED, ExperimentStatus.FAILED}:
+                return
+            advanced = await self._step(status)
             if advanced:
                 budget_s = self._manager.step_ms / 1000.0 / self._manager.speed_multiplier
                 await self._sleep(max(0.0, budget_s - (time.monotonic() - started)))

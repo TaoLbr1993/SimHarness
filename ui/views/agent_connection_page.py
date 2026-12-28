@@ -22,7 +22,7 @@ from ui.models import AgentApiSummary
 from ui.models.agent_session import AgentSessionConfig, AgentSessionView
 from ui.views.components import PAGE_CONTENT_MARGIN, page_header, panel
 from ui.widgets.agent_decisions import AgentDecisionsWidget
-from ui.widgets.agent_group_editor import AgentGroupEditor
+from ui.widgets.agent_group_editor import AgentGroupEditor, restore_decimal
 
 _LABELS = {
     "idle": "等待接入",
@@ -45,6 +45,8 @@ class AgentConnectionPage(QWidget):
         self.setObjectName("agentConnectionPage")
         self._view: AgentSessionView | None = None
         self._busy = False
+        self._workspace_active = False
+        self._preset_busy = False
         self._group_number = 0
         self._assets: tuple[AgentApiSummary, ...] = ()
         root = QVBoxLayout(self)
@@ -92,7 +94,10 @@ class AgentConnectionPage(QWidget):
         self.delay = QDoubleSpinBox()
         self.delay.setRange(0, 60)
         self.delay.setDecimals(2)
-        form.addRow("局部观测半径 / 米", self.radius)
+        self.parallel_groups = QSpinBox()
+        self.parallel_groups.setRange(1, 16)
+        form.addRow("默认观测半径 / 米", self.radius)
+        form.addRow("最大并行控制组数", self.parallel_groups)
         form.addRow("本次最多推进帧数", self.max_steps)
         form.addRow("每轮额外间隔 / 秒", self.delay)
         layout.addWidget(panel("实验接入参数", self.parameters))
@@ -112,11 +117,14 @@ class AgentConnectionPage(QWidget):
         actions = QWidget()
         actions_layout = QVBoxLayout(actions)
         actions_layout.setContentsMargins(PAGE_CONTENT_MARGIN, 8, PAGE_CONTENT_MARGIN, 12)
-        self.message = QLabel("未绑定或无有效模型动作的车辆继续使用 SUMO 原生控制。")
+        self.message = QLabel("未绑定或无有效动作的车辆由仿真引擎控制。")
         self.message.setWordWrap(True)
         actions_layout.addWidget(self.message)
         footer = QHBoxLayout()
         footer.addStretch()
+        self.save_button = QPushButton("保存到工作区")
+        self.save_button.clicked.connect(lambda: self._command("save"))
+        footer.addWidget(self.save_button)
         self.check_button = QPushButton("检查配置")
         self.stop_button = QPushButton("结束接入")
         self.start_button = QPushButton("开始接入")
@@ -181,25 +189,36 @@ class AgentConnectionPage(QWidget):
         return AgentSessionConfig(
             bindings=groups,
             observation_radius_m=self.radius.value(),
+            max_parallel_groups=self.parallel_groups.value(),
             max_steps=self.max_steps.value(),
             step_delay_s=self.delay.value(),
         )
 
     def set_configuration(self, value: object) -> None:
-        if not isinstance(value, AgentSessionConfig):
+        if value is not None and not isinstance(value, AgentSessionConfig):
             return
         while self.tabs.count():
             old = self.tabs.widget(0)
             self.tabs.removeTab(0)
             if old is not None:
                 old.deleteLater()
+        self._group_number = 0
+        if value is None:
+            self.add_group()
+            self.radius.setValue(100)
+            self.parallel_groups.setValue(1)
+            self.max_steps.setValue(100)
+            self.delay.setValue(0)
+            self._update_controls()
+            return
         for group in value.bindings:
             self.add_group()
             self.groups()[-1].set_configuration(group)
             self.tabs.setTabText(self.tabs.count() - 1, group.name)
-        self.radius.setValue(value.observation_radius_m)
+        restore_decimal(self.radius, value.observation_radius_m)
+        self.parallel_groups.setValue(value.max_parallel_groups)
         self.max_steps.setValue(value.max_steps)
-        self.delay.setValue(value.step_delay_s)
+        restore_decimal(self.delay, value.step_delay_s)
         self._update_controls()
 
     def set_assets(self, value: object) -> None:
@@ -236,12 +255,20 @@ class AgentConnectionPage(QWidget):
         self._update_controls()
 
     def _locked(self) -> bool:
-        return self._busy or bool(
-            self._view and self._view.status in {"running", "pausing", "stopping"}
+        return (
+            self._preset_busy
+            or self._busy
+            or bool(self._view and self._view.status in {"running", "pausing", "stopping"})
         )
+
+    def set_workspace_state(self, active: bool, pending: bool) -> None:
+        self._workspace_active = active
+        self._preset_busy = pending
+        self._update_controls()
 
     def _update_controls(self) -> None:
         locked = self._locked()
+        self.save_button.setEnabled(self._workspace_active and not locked)
         for editor in self.groups():
             editor.setEnabled(not locked)
         self.parameters.setEnabled(not locked)
@@ -261,7 +288,10 @@ class AgentConnectionPage(QWidget):
             "暂停接入" if status == "running" else "继续接入" if status == "paused" else "开始接入"
         )
         self.start_button.setEnabled(
-            ready and not self._busy and status not in {"pausing", "stopping"}
+            ready
+            and not self._busy
+            and not self._preset_busy
+            and status not in {"pausing", "stopping"}
         )
         self.check_button.setEnabled(ready and not locked)
         self.stop_button.setEnabled(not self._busy and status in {"running", "paused", "pausing"})
@@ -271,7 +301,7 @@ class AgentConnectionPage(QWidget):
 
     def _command(self, action: str) -> None:
         try:
-            config = self.configuration() if action in {"check", "start"} else None
+            config = self.configuration() if action in {"check", "start", "save"} else None
         except ValueError as error:
             self.message.setText(str(error))
             return

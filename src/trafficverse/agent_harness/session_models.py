@@ -5,7 +5,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .config import Binding, MemoryConfig, ModelConfig
+from .config import (
+    Binding,
+    DecisionInterval,
+    GroupRadius,
+    MemoryConfig,
+    ModelConfig,
+    ParallelGroupLimit,
+)
 
 ModelKind = Literal["api", "local", "jev"]
 SessionStatus = Literal["idle", "running", "pausing", "paused", "stopping", "stopped", "failed"]
@@ -20,6 +27,8 @@ class SessionBinding(BaseModel):
     model: ModelConfig
     vehicle_ids: tuple[str, ...] = Field(default=(), max_length=10000)
     all_vehicles: bool = False
+    observation_radius_m: GroupRadius | None = None
+    decision_interval_ms: DecisionInterval = Field(default=0, le=2_147_483_647)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
     skills: tuple[Literal["human_cautious", "human_normal", "human_reckless"], ...] = ()
 
@@ -48,6 +57,8 @@ class SessionBinding(BaseModel):
             model=self.model,
             vehicle_ids=self.vehicle_ids,
             all_vehicles=self.all_vehicles,
+            observation_radius_m=self.observation_radius_m,
+            decision_interval_ms=self.decision_interval_ms,
             memory=self.memory,
             skills=self.skills,
         )
@@ -58,6 +69,7 @@ class SessionConfig(BaseModel):
 
     bindings: tuple[SessionBinding, ...] = Field(min_length=1, max_length=16)
     observation_radius_m: float = Field(default=100, gt=0, allow_inf_nan=False)
+    max_parallel_groups: ParallelGroupLimit = 1
     max_steps: int = Field(default=100, ge=1, le=1000000)
     step_delay_s: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
 

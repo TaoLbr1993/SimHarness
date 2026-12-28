@@ -21,7 +21,7 @@ from trafficverse.domain.models import ControlCommand, SimulationFrame
 from trafficverse.domain.models.observation import LocalObservationFrame
 
 from .client import HttpSimulationClient
-from .config import Binding, HarnessConfig
+from .config import Binding, HarnessConfig, observation_request_radius
 from .loader import load_agent
 from .manager import AgentManager
 from .models.base import VehicleAgent
@@ -92,6 +92,18 @@ class AgentSessionService:
         except KeyError as error:
             raise TrafficVerseError(ErrorCode.RESOURCE_NOT_FOUND, "该轮记录不存在") from error
 
+    def status(self, experiment_id: UUID) -> SessionStatus:
+        """Read the hosted session state without serializing vehicles or model settings."""
+        session = self._sessions.get(experiment_id)
+        return session.status if session else "idle"
+
+    @staticmethod
+    def _experiment_ended(session: _Session) -> None:
+        session.status = "stopped"
+        session.message = "实验已结束"
+        session.decision_cancelled.set()
+        session.wake.set()
+
     async def view(self, experiment_id: UUID) -> SessionView:
         runtime = await self._runtimes.get(experiment_id)
         experiment = await self._runtimes.view(experiment_id)
@@ -150,6 +162,7 @@ class AgentSessionService:
             experiment_id=experiment_id,
             bindings=bindings,
             observation_radius_m=config.observation_radius_m,
+            max_parallel_groups=config.max_parallel_groups,
             max_steps=config.max_steps,
             step_delay_s=config.step_delay_s,
         )
@@ -185,7 +198,9 @@ class AgentSessionService:
                     if self._history_root
                     else None,
                 )
-            await self._runtimes.claim_control(experiment_id, session.session_id)
+            await self._runtimes.claim_control(
+                experiment_id, session.session_id, on_end=lambda: self._experiment_ended(session)
+            )
             session.status = "running"
             session.steps = 0
             session.message = "已接入，等待模型决策"
@@ -223,13 +238,17 @@ class AgentSessionService:
     def _observe(frame: SimulationFrame, config: SessionConfig) -> LocalObservationFrame:
         return local_observations(
             frame,
-            radius_m=config.observation_radius_m,
+            radius_m=observation_request_radius(
+                config.observation_radius_m, (b.observation_radius_m for b in config.bindings)
+            ),
             vehicle_ids=tuple(v for binding in config.bindings for v in binding.vehicle_ids),
             all_vehicles=any(binding.all_vehicles for binding in config.bindings),
         )
 
     async def _run(self, session: _Session) -> None:
         decision_sequence: int | None = None
+        observed_frame: SimulationFrame | None = None
+        observation: LocalObservationFrame | None = None
         try:
             runtime = await self._runtimes.get(session.experiment_id)
             while session.is_running():
@@ -245,7 +264,9 @@ class AgentSessionService:
                 frame = runtime.last_frame
                 commands: dict[str, ControlCommand] = {}
                 actions: tuple[VehicleControlRequest, ...] = ()
-                previous = self._observe(frame, session.config) if frame else None
+                if frame is not observed_frame:
+                    observation = self._observe(frame, session.config) if frame else None
+                previous = observation
                 if previous is not None:
                     decision_sequence = previous.sequence
                     session.message = f"正在推理：第 {previous.sequence} 帧，仿真等待模型"
@@ -283,6 +304,8 @@ class AgentSessionService:
                             session.history.settle, decision_sequence, "discarded"
                         )
                     continue
+                if not session.is_running():
+                    break
                 # The lease and sequence check protect against stale or competing submissions.
                 frame = await self._runtimes.step_external(
                     session.experiment_id,
@@ -294,15 +317,15 @@ class AgentSessionService:
                 if session.history and decision_sequence is not None:
                     await asyncio.to_thread(session.history.settle, decision_sequence, "submitted")
                 decision_sequence = None
+                observed_frame = frame
+                observation = self._observe(frame, session.config)
                 if previous is not None:
-                    session.manager.record_transition(
-                        previous, actions, self._observe(frame, session.config)
-                    )
+                    session.manager.record_transition(previous, actions, observation)
                 if not session.is_running():
                     break
                 session.message = (
                     f"第 {frame.traffic.sequence} 帧：提交 {len(actions)} 个动作，"
-                    "其余车辆由 SUMO 控制"
+                    "其余车辆由仿真引擎控制"
                 )
                 if session.steps >= session.config.max_steps:
                     session.status = "paused"

@@ -57,6 +57,8 @@ def record() -> DecisionRecord:
                     lane_id="edge_0",
                     radius_m=100,
                     nearby_count=1,
+                    leader_id="b",
+                    lane_speed_limit_mps=12,
                     nearby=(NearbyInputPreview(vehicle_id="b", speed_mps=9, distance_m=18),),
                     memory_steps=1,
                     recent_memory=(MemoryInputPreview(sequence=4, action_text="null"),),
@@ -83,12 +85,14 @@ def test_default_cards_share_selection_with_original_and_preserve_vehicle_on_upd
     widget.set_detail(session, data)
     assert widget.mode_tabs.currentWidget() is widget.cards
     assert "100 m" in widget.cards.observation.text()
+    assert "同车道前车 b" in widget.cards.observation.text()
+    assert "车道限速 12 m/s" in widget.cards.observation.text()
     assert "均衡驾驶" in widget.cards.skill.text()
     assert widget.cards.skill.textFormat() == Qt.TextFormat.PlainText
     assert "后续状态未知" in widget.cards.memory.text()
     assert "目标速度 8 m/s" in widget.cards.action.text()
     widget.cards.vehicle.setCurrentIndex(1)
-    assert "由 SUMO 控制" in widget.cards.action.text()
+    assert "由仿真引擎控制" in widget.cards.action.text()
     widget.set_detail(session, data.model_copy(update={"elapsed_ms": 1500}))
     assert widget.cards.vehicle.currentText() == "b"
     widget.cards.raw_requested.emit()
@@ -110,7 +114,7 @@ def test_unsubmitted_result_is_never_presented_as_sumo_execution(outcome: str) -
     widget.cards.set_record(record().model_copy(update={"outcome": outcome}))
     widget.cards.vehicle.setCurrentIndex(1)
     assert widget.cards.metrics["sumo"].text() == "—"
-    assert "由 SUMO 控制" not in widget.cards.action.text()
+    assert "由仿真引擎控制" not in widget.cards.action.text()
     assert "未执行" in widget.cards.action.text() or "尚未提交" in widget.cards.action.text()
     widget.close()
     assert app

@@ -1,6 +1,7 @@
 """Model, per-vehicle context and vehicle assignment form for one control group."""
 
 import re
+from decimal import Decimal
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -33,6 +34,15 @@ SKILLS = (
 )
 
 
+def restore_decimal(field: QDoubleSpinBox, value: float) -> None:
+    """Keep saved API values when they exceed a spinner's initial range or precision."""
+    exponent = Decimal(str(value)).as_tuple().exponent
+    if isinstance(exponent, int) and -exponent > field.decimals():
+        field.setDecimals(-exponent)
+    field.setRange(min(field.minimum(), value), max(field.maximum(), value))
+    field.setValue(value)
+
+
 class AgentGroupEditor(QWidget):
     selection_changed = Signal()
 
@@ -58,8 +68,8 @@ class AgentGroupEditor(QWidget):
         self.model_id.setPlaceholderText("模型 ID")
         self.key_env = QLineEdit("MODEL_API_KEY")
         self.key_env.setPlaceholderText("环境变量名称，不是 Key 本身")
-        self.timeout = QSpinBox()
-        self.timeout.setRange(1, 300)
+        self.timeout = QDoubleSpinBox()
+        self.timeout.setRange(0.01, 300)
         self.timeout.setValue(30)
         self.jev_acceleration = QDoubleSpinBox()
         self.jev_acceleration.setRange(0.01, 100)
@@ -151,7 +161,17 @@ class AgentGroupEditor(QWidget):
         self.vehicle_ids = QLineEdit()
         self.vehicle_ids.setPlaceholderText("例如 car_001, car_002")
         vehicle_layout.addWidget(self.vehicle_ids)
-        note = QLabel("同一辆车只能属于一个控制组。未绑定或本轮无有效动作的车辆使用 SUMO 控制。")
+        self.group_radius = QDoubleSpinBox()
+        self.group_radius.setRange(0, 100000)
+        self.group_radius.setSpecialValueText(tr("使用会话半径"))
+        self.decision_interval = QSpinBox()
+        self.decision_interval.setRange(0, 2147483647)
+        self.decision_interval.setSpecialValueText(tr("每帧"))
+        timing = QFormLayout()
+        timing.addRow("本组观测半径 / 米", self.group_radius)
+        timing.addRow("决策周期 / 仿真毫秒", self.decision_interval)
+        vehicle_layout.addLayout(timing)
+        note = QLabel("每辆车最多分配一个控制组。未提交动作的帧由仿真引擎控制。")
         note.setWordWrap(True)
         note.setObjectName("caption")
         vehicle_layout.addWidget(note)
@@ -291,6 +311,8 @@ class AgentGroupEditor(QWidget):
             ),
             vehicle_ids=() if self.selector.currentData() else self.selected_ids(),
             all_vehicles=bool(self.selector.currentData()),
+            observation_radius_m=self.group_radius.value() or None,
+            decision_interval_ms=self.decision_interval.value(),
             memory=MemorySettings(
                 enabled=self.memory.isChecked(), max_steps=self.memory_steps.value()
             ),
@@ -304,13 +326,15 @@ class AgentGroupEditor(QWidget):
         self.url.setText(group.model.base_url)
         self.model_id.setText(group.model.model_id)
         self.key_env.setText(group.model.api_key_env or "")
-        self.timeout.setValue(int(group.model.timeout_s))
-        self.jev_acceleration.setValue(group.model.jev_acceleration_mps2)
+        restore_decimal(self.timeout, group.model.timeout_s)
+        restore_decimal(self.jev_acceleration, group.model.jev_acceleration_mps2)
         self.memory.setChecked(group.memory.enabled)
         self.memory_steps.setValue(group.memory.max_steps)
         for key, checkbox in self.skills.items():
             checkbox.setChecked(key in group.skills)
         self.selector.setCurrentIndex(1 if group.all_vehicles else 0)
         self.vehicle_ids.setText(", ".join(group.vehicle_ids))
+        restore_decimal(self.group_radius, group.observation_radius_m or 0)
+        self.decision_interval.setValue(group.decision_interval_ms)
         self._updating = False
         self._refresh_vehicles()

@@ -155,6 +155,7 @@ def test_manager_drives_real_sumo_with_test_agent(tmp_path: Path) -> None:
         repository_root=ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=tmp_path / "sumo",
+        ephemeral_workspaces=True,
     )
     with TestClient(app) as client:
         workspace = UUID(client.get("/api/v1/workspaces").json()[0]["workspace_id"])
@@ -220,6 +221,7 @@ def test_invalid_model_output_falls_back_to_real_sumo(
         repository_root=ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=tmp_path / "sumo",
+        ephemeral_workspaces=True,
     )
     with TestClient(app) as client:
         workspace = UUID(client.get("/api/v1/workspaces").json()[0]["workspace_id"])
@@ -263,6 +265,7 @@ def test_cli_runs_against_http_server_and_real_sumo(tmp_path: Path) -> None:
         repository_root=ROOT,
         artifact_root=tmp_path / "maps",
         sumo_artifact_root=tmp_path / "sumo",
+        ephemeral_workspaces=True,
     )
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -386,3 +389,71 @@ def test_headless_shared_highway_uses_source_duration_and_run_directory(tmp_path
     assert run_directory.parent == tmp_path / "artifacts/simulations"
     metadata = json.loads((run_directory / "run.json").read_text(encoding="utf-8"))
     assert metadata["experiment_id"] == summary["experiment_id"]
+
+
+@pytest.mark.parametrize(
+    "engine",
+    [
+        "highway",
+        pytest.param(
+            "sumo",
+            marks=pytest.mark.skipif(
+                os.getenv("TRAFFICVERSE_SUMO_PACKAGE_INTEGRATION") != "1"
+                or shutil.which("sumo") is None,
+                reason="requires real SUMO",
+            ),
+        ),
+    ],
+)
+def test_headless_two_vehicle_schedules_step_real_engine_once_per_frame(
+    tmp_path: Path, engine: str
+) -> None:
+    from trafficverse.agent_harness.headless import run_headless
+
+    scenario = "mixed-automation-obstacle"
+    shutil.copytree(ROOT / "configs/scenarios", tmp_path / "configs/scenarios")
+    for name in ("town04", scenario):
+        shutil.copytree(ROOT / "configs/maps" / name, tmp_path / "configs/maps" / name)
+    a, b = "target_L2_002", "target_L4_000"
+    config = tmp_path / "run.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "map_id": scenario,
+                "engine": engine,
+                "max_steps": 8,
+                "max_parallel_groups": 2,
+                "bindings": [
+                    {
+                        "name": name,
+                        "vehicle_ids": [vehicle_id],
+                        "wrapper": f"{TestAgent.__module__}:TestAgent",
+                        "decision_interval_ms": period,
+                        "observation_radius_m": radius,
+                    }
+                    for name, vehicle_id, period, radius in (
+                        ("quick", a, 100, 30),
+                        ("slow", b, 150, 80),
+                    )
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert run_headless(config, tmp_path) == 0
+    archive = next((tmp_path / "artifacts/headless").glob("*/steps.jsonl"))
+    steps = [json.loads(line) for line in archive.read_text(encoding="utf-8").splitlines()]
+    assert [s["request"]["expected_sequence"] for s in steps] == list(range(8))
+    assert [s["response"]["sequence"] for s in steps] == list(range(1, 9))
+    assert [s["response"]["simulation_time_ms"] for s in steps] == list(range(50, 401, 50))
+    assert {o["ego"]["vehicle_id"] for o in steps[0]["response"]["observations"]} == {a, b}
+    assert [[action["vehicle_id"] for action in s["request"]["actions"]] for s in steps] == [
+        [],
+        [a, b],
+        [],
+        [a],
+        [b],
+        [a],
+        [],
+        [a, b],
+    ]

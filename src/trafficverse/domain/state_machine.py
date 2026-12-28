@@ -6,7 +6,10 @@ from trafficverse.domain.errors import InvalidStateTransitionError
 _TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     ExperimentStatus.CREATED: frozenset({ExperimentStatus.PREPARING}),
     ExperimentStatus.PREPARING: frozenset({ExperimentStatus.READY, ExperimentStatus.FAILED}),
-    ExperimentStatus.READY: frozenset({ExperimentStatus.RUNNING, ExperimentStatus.FAILED}),
+    # Prepared engines already own resources, even when running capacity is exhausted.
+    ExperimentStatus.READY: frozenset(
+        {ExperimentStatus.RUNNING, ExperimentStatus.STOPPING, ExperimentStatus.FAILED}
+    ),
     ExperimentStatus.RUNNING: frozenset(
         {ExperimentStatus.PAUSED, ExperimentStatus.STOPPING, ExperimentStatus.FAILED}
     ),

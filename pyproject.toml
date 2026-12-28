@@ -92,7 +92,7 @@ ignore_missing_imports = false
 
 [tool.pytest.ini_options]
 minversion = "8.0"
-addopts = '-ra --strict-config --strict-markers -m "not integration and not e2e and not performance"'
+addopts = '--import-mode=importlib -ra --strict-config --strict-markers -m "not integration and not e2e and not performance"'
 pythonpath = ["."]
 testpaths = ["tests"]
 markers = [

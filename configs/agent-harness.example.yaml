@@ -10,6 +10,7 @@ max_steps: 100
 step_delay_s: 0.2
 request_timeout_s: 30
 observation_radius_m: 100  # XY radius in meters around each assigned vehicle
+max_parallel_groups: 1  # Maximum number of groups inferring on the same frame (1–16).
 # Optional custom Skill directory, relative to this config file; default is bundled skills.
 # skills_directory: agent-skills
 
@@ -20,6 +21,8 @@ bindings: []
 #   - name: local_driver
 #     wrapper: trafficverse.agent_harness.models.local:LocalModel
 #     vehicle_ids: [car_001]
+#     observation_radius_m: 60  # Overrides the session radius for this group.
+#     decision_interval_ms: 1000  # In simulated milliseconds. Zero means every frame.
 #     memory:
 #       enabled: true
 #       max_steps: 10

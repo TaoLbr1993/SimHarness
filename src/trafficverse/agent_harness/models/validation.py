@@ -39,14 +39,14 @@ def parse_actions(
             content, parse_constant=_reject_constant, object_pairs_hook=_unique_object
         )
     except (ValueError, TypeError, RecursionError):
-        logger.warning("model.invalid_json; falling back to SUMO")
+        logger.warning("model.invalid_json")
         return ()
     if not isinstance(payload, dict) or set(payload) != {"actions"}:
-        logger.warning("model.invalid_response; falling back to SUMO")
+        logger.warning("model.invalid_response")
         return ()
     items = payload["actions"]
     if not isinstance(items, list):
-        logger.warning("model.invalid_actions; falling back to SUMO")
+        logger.warning("model.invalid_actions")
         return ()
     counts = Counter(
         item.get("vehicle_id")
@@ -57,11 +57,11 @@ def parse_actions(
     actions = []
     for item in items:
         if not isinstance(item, dict):
-            logger.warning("model.invalid_action; falling back to SUMO")
+            logger.warning("model.invalid_action")
             continue
         vehicle_id = item.get("vehicle_id")
         if not isinstance(vehicle_id, str) or vehicle_id not in allowed or counts[vehicle_id] != 1:
-            logger.warning("model.unassigned_or_duplicate_action; falling back to SUMO")
+            logger.warning("model.unassigned_or_duplicate_action")
             continue
         if not _strict_action_fields(item):
             logger.warning("model.invalid_action_fields vehicle_id=%s", vehicle_id)

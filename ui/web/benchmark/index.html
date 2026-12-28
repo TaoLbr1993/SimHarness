@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="{{language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>SimHarness · Benchmark</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#0b1118;--panel:#111a23;--line:#253441;--hi:#edf4fc;--muted:#a1b3c5;--mint:#6be4bf;--warn:#ffd08c;--bad:#ff9b98}
+body{margin:0;color:var(--hi);background:var(--bg);font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+a,button{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:8px;padding:7px 12px;color:inherit;background:#18232e;text-decoration:none;font:inherit;font-size:13px;cursor:pointer}
+a:hover,button:hover,button.active{border-color:var(--mint);color:var(--mint)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+.wrap{width:min(1200px,94%);margin:auto}
+header{border-bottom:1px solid var(--line)}
+.flex,.brand,nav,.status{display:flex;align-items:center;gap:10px}
+.flex{justify-content:space-between;flex-wrap:wrap}
+header .flex{min-height:68px;padding-block:12px}
+.brand{font-size:16px}
+.brand svg,.open{color:var(--mint)}
+nav{flex-wrap:wrap}
+.muted,small,.meta{color:var(--muted)}
+.intro{padding:32px 0 24px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(24px,3vw,34px);line-height:1.3;letter-spacing:-.03em}
+h2{font-size:18px}
+.intro p,.meta{font-size:13px;margin-top:7px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:22px}
+.stat,article{background:var(--panel);border:1px solid var(--line);border-radius:13px}
+.stat{padding:16px 20px}
+.stat b{font-size:29px;font-weight:600;line-height:1.2;display:block;margin:6px 0 11px}
+.track{height:3px;background:#223343;border-radius:4px;overflow:hidden}
+.track i{display:block;background:currentColor;height:100%}
+.message{font-size:13px;color:var(--muted)}
+.filters{padding:6px 0 12px}
+.status{display:inline-flex;gap:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.status:before{content:"";height:7px;width:7px;border-radius:50%;background:currentColor}
+.intro .status{font-size:14px;border:1px solid currentColor;border-radius:20px;padding:6px 15px}
+.passed{color:var(--mint)}
+.failed,.regressed,.error{color:var(--bad)}
+.incomparable,.unavailable{color:var(--warn)}
+.num{font-family:Consolas,"SFMono-Regular",monospace;font-size:12px;letter-spacing:.03em}
+article{overflow:hidden;margin-bottom:19px}
+article .top{padding:17px 20px;border-bottom:1px solid var(--line)}
+.icon{width:37px;height:37px;border:1px solid var(--line);border-radius:9px;display:grid;place-items:center;background:#142b2e;color:var(--mint);flex:none}
+.tag{font-size:11px;font-weight:600;color:#b1ccdf;background:#213345;border-radius:5px;padding:2px 6px}
+.head{display:flex;align-items:center;gap:12px}
+.head .meta{margin-top:3px}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;min-width:825px;white-space:nowrap;text-align:right}
+th,td{font-size:13px;padding:11px 16px}
+th{color:var(--muted);background:#101820;font-weight:500;font-size:12px}
+td{border-top:1px solid #21303c}
+.left,td:first-child,th:first-child{text-align:left}
+td:first-child,th:first-child{padding-left:20px}
+td:last-child,th:last-child{padding-right:20px}
+td svg{display:block;margin-left:auto}
+.toggle{background:none;border:none;padding:3px 0;font-weight:600;color:var(--hi)}
+.toggle i{display:inline-block;width:11px;font-style:normal;color:var(--muted);transform-origin:center}
+.toggle[aria-expanded=true] i{transform:rotate(90deg)}
+.details>td{padding:0 20px 14px;background:#0e161e}
+.details table{min-width:750px;width:100%}
+.details td,.details th{font-size:12px;padding:7px 10px}
+.details th{background:none}
+.problem{padding:16px 20px}
+footer{border-top:1px solid var(--line);margin:26px 0 38px;padding-top:15px;color:var(--muted);font-size:12px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,1fr)}.stat{padding:13px}.brand{font-size:15px}header .flex{padding:16px 0}.intro{padding:22px 0}.head{gap:7px}article .top{padding:14px}.icon{display:none}nav{gap:6px}a,button{padding:7px 9px}}
+@media print{body{background:white;color:black}nav,.filters{display:none}.stat,article,th,.details>td{background:white}article{break-inside:avoid}.muted,.meta,small,th{color:#444}}
+{{sensing_css}}
+</style>
+</head>
+<body>
+<header><div class="wrap flex">
+  <div class="brand">
+    <svg viewBox="0 0 36 36" width="31" height="31" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" aria-hidden="true">
+      <path d="M5 29C4 21 9 16 17 14S31 8 30 4M15 32C14 26 17 24 23 22S33 16 34 12"/>
+      <path d="M3 19C5 12 9 8 17 6L23 4M24 32L32 27" opacity=".55"/>
+    </svg>
+    <strong>SimHarness</strong><span class="muted">/</span><span id="brand"></span>
+  </div>
+  <nav><button id="language"></button><a href="summary.json" download>JSON ↓</a><a href="summary.csv" download>CSV ↓</a><a href="checks.csv" id="checks" download></a></nav>
+</div></header>
+<main class="wrap" id="page"></main>
+<noscript>Open summary.csv or checks.csv to review the results without JavaScript.</noscript>
+<script id="summary" type="application/json">{{summary}}</script>
+<script id="traces" type="application/json">{{traces}}</script>
+<script id="grids" type="application/json">{{grids}}</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const data = JSON.parse($("summary").textContent), traces = JSON.parse($("traces").textContent);
+const rows = data.cases.flatMap(c => c.drivers);
+let english = document.documentElement.lang === "en", issuesOnly = false;
+const openRows = new Set();
+const t = (zh,en) => english ? en : zh;
+const fmt = n => Number.isFinite(n) ? String(+n.toFixed(3)) : "—";
+const safe = value => String(value).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const labels = {
+  "lab-brake-wave":["弯道制动波","Braking wave"],"lab-merge":["匝道汇入","On-ramp merge"],"lab-signal":["路口排队与放行","Signal queue and release"],
+  native:["引擎默认","Native"],balanced:["均衡","Balanced"],eco:["节能","Eco"],swift:["快速","Swift"],yield_merge:["主动让行","Yield"],agent:["自定义 Agent","Custom agent"],
+  idm:["IDM 跟车","IDM"],defensive:["防御驾驶","Defensive"],smooth:["平顺驾驶","Smooth"],preview:["预判跟车","Preview"],queue:["走停跟车","Stop & go"],merge_assist:["感知让行","Merge assist"],
+  passed:["通过","Passed"],failed:["未达标","Failed"],regressed:["退化","Regressed"],error:["运行失败","Run error"],incomparable:["不可比","Inconclusive"],unavailable:["不可比","Unavailable"],
+  limit:["阈值","Limit"],baseline:["历史对比","Baseline"],
+  min_gap_m:["最小净距 (m)","Min gap (m)"],hard_brakes:["急刹段数","Hard brakes"],collisions:["主车碰撞 (0/1)","Ego collision (0/1)"],risk_ms:["低 TTC (ms)","Low TTC (ms)"],
+  stopped_ms:["停车 (ms)","Stopped (ms)"],distance_m:["里程 (m)","Distance (m)"],min_ttc_s:["最小 TTC (s)","Min TTC (s)"],
+  peak_braking_mps2:["最大减速度 (m/s²)","Peak braking (m/s²)"],rejected:["接管后指令拒绝数","Rejected after takeover"],
+  rms_jerk_mps3:["加速度变化率 RMS (m/s³)","RMS jerk (m/s³)"],
+  prefix_mismatch:["接管前轨迹不同","Initial trajectories differ"],incomplete_run:["观测时间不足","Incomplete observation"],
+  no_agent_controls:["没有被接受的动作","No accepted agent actions"],missing_metric:["缺少指标","Missing metric"],
+  no_yield_controls:["未接受任何让行指令","No accepted yielding commands"],
+  no_matching_case:["没有相同条件的历史实验","No matching settings"],different_assets:["场景文件已变化","Scenario files changed"],
+  no_matching_driver:["没有该策略的历史结果","Driver missing from baseline"],invalid_reference:["历史实验不完整","Incomplete reference"]
+};
+const text = key => labels[key] ? t(...labels[key]) : safe(key);
+const status = s => '<span class="status '+s+'">'+text(s)+'</span>';
+{{sensing_js}}
+function icon(scene) {
+  const paths = {
+    "lab-brake-wave":"M3 19C6 3 18 21 21 5M3 14C7 1 17 16 21 1",
+    "lab-merge":"M4 20L17 4M9 21L21 6M22 18Q16 18 16 13",
+    "lab-signal":"M8 3V8H3M16 3V8H21M8 21V16H3M16 21V16H21"
+  };
+  return '<span class="icon"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.7"><path d="'+paths[scene]+'"/></svg></span>';
+}
+function trend(values) {
+  let d="",pen="M";
+  values.forEach((v,i)=>{
+    if(!Number.isFinite(v)){pen="M";return;}
+    d += pen+(1+102*i/Math.max(values.length-1,1)).toFixed(2)+" "+(24-22*v/25).toFixed(2);
+    pen="L";
+  });
+  return '<svg viewBox="0 0 104 26" width="104" height="26" aria-hidden="true"><path stroke="#30414f" d="M0 24H104"/><path fill="none" stroke="#90cbe9" stroke-width="1.7" d="'+d+'"/></svg>';
+}
+function details(row) {
+  const head=[t("检查项","Check"),t("指标","Metric"),t("本次","Current"),t("要求","Target"),t("历史","Reference"),t("变化","Change"),t("结果","Result")];
+  return '<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>'+row.checks.map(c=>{
+    const delta=Number.isFinite(c.actual)&&Number.isFinite(c.reference)?c.actual-c.reference:null;
+    return '<tr><td>'+text(c.scope)+'</td><td>'+text(c.metric)+'</td><td>'+fmt(c.actual)+'</td><td>'+(c.target===null?"—":(c.operator===">="?"≥ ":"≤ ")+fmt(c.target))+'</td><td>'+fmt(c.reference)+'</td><td>'+(delta>0?"+":"")+fmt(delta)+'</td><td>'+(c.reason?'<span class="muted">'+text(c.reason)+' · </span>':"")+status(c.status)+'</td></tr>';
+  }).join("")+'</tbody></table>';
+}
+function card(c,n) {
+  const s=c.spec;
+  const selected=c.drivers.filter(row=>!issuesOnly||row.status!=="passed");
+  if(!c.error_code&&!selected.length)return "";
+  const setup=[fmt(s.duration_ms/1000)+" s",t("接管 ","Takeover ")+fmt(s.branch_ms/1000)+" s",s.radius_m+" m",s.decision_ms+" ms"];
+  if(s.pulse)setup.push(t("前车目标速度 ","Lead speed request ")+fmt(s.pulse.start_ms/1000)+"–"+fmt(s.pulse.end_ms/1000)+" s · "+fmt(s.pulse.speed_mps)+" m/s");
+  const replay=c.report_id?'<a class="open" href="reports/'+c.report_id+'/report.html">'+t("查看回放","Open replay")+' ↗</a>':status("error");
+  let html='<article><div class="top flex"><div class="head">'+icon(s.scene)+'<div><div class="brand"><h2>'+text(s.scene)+'</h2><span class="tag">'+(s.engine==="sumo"?"SUMO":"HighwayEnv")+'</span></div><div class="meta">'+setup.join(" &nbsp;·&nbsp; ")+'</div></div></div>'+replay+'</div>';
+  if(c.error_code)return html+'<div class="problem error">'+safe(c.error_code)+'</div></article>';
+  const head=[t("策略","Driver"),t("车速 (m/s)","Speed (m/s)"),text("distance_m"),text("min_gap_m"),text("hard_brakes"),text("collisions"),t("通过检查","Checks passed"),t("结果","Result")];
+  html+='<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join("")+'</tr></thead><tbody>';
+  for(const row of selected) {
+    const m=row.metrics, key=n+"-"+row.driver, open=openRows.has(key);
+    const passed=row.checks.filter(r=>r.status==="passed").length;
+    const value=metric=>{
+      const failures=row.checks.filter(check=>check.metric===metric&&check.status!=="passed");
+      const cls=failures.some(check=>check.status!=="unavailable")?"failed":failures.length?"unavailable":"";
+      return '<td class="'+cls+'">'+fmt(m[metric])+'</td>';
+    };
+    html+='<tr><td><button class="toggle" data-key="'+key+'" aria-controls="detail-'+key+'" aria-expanded="'+open+'"><i>›</i>'+text(row.driver)+'</button></td><td>'+trend(traces[c.report_id][row.driver])+'</td>'+["distance_m","min_gap_m","hard_brakes","collisions"].map(value).join("")+'<td>'+passed+' / '+row.checks.length+'</td><td>'+status(row.status)+'</td></tr>';
+    html+='<tr class="details" id="detail-'+key+'" '+(open?"":"hidden")+'><td colspan="8">'+details(row)+'</td></tr>';
+  }
+  return html+'</tbody></table></div></article>';
+}
+function render() {
+  document.documentElement.lang=english?"en":"zh-CN";
+  $("brand").textContent=t("策略实验室","Strategy Lab");
+  $("checks").textContent=t("检查明细","Checks CSV")+" ↓";
+  $("language").textContent=t("English","中文");
+  const reference=data.baseline_id?t("对比基线 ","Baseline ")+data.baseline_id.slice(0,8):t("仅检查本次阈值","Limits only");
+  const errors=data.cases.filter(c=>c.error_code).length;
+  const counts=["passed","failed","incomparable"].map(s=>[s,text(s),rows.filter(row=>row.status===s).length]);
+  counts.unshift(["",t("策略运行数","Driver runs"),rows.length]);
+  const stats=counts.map(([state,name,count])=>'<div class="stat '+state+'"><span class="muted">'+name+'</span><b>'+count+'</b><div class="track"><i style="width:'+(count/Math.max(1,rows.length)*100)+'%"></i></div></div>').join("");
+  const cards=data.cases.map(card).join("");
+  $("page").innerHTML='<section class="intro flex"><div><h1>'+t("批量评测与回归检查","Benchmark & regression checks")+'</h1><p class="muted">'+data.cases.length+t(" 组场景"," cases")+' · '+reference+' · <span class="num">'+new Date(data.created_at).toISOString().slice(0,19).replace("T"," ")+' UTC</span></p></div>'+status(data.status)+'</section><div class="stats">'+stats+'</div>'+
+    (errors?'<p class="problem error">'+errors+t(" 组场景运行失败，未计入策略结果。"," cases failed to run and are excluded from driver counts.")+'</p>':"")+
+    (sensingGrids.length?'<article id="sensing"></article>':'')+
+    '<div class="filters flex"><span class="message">'+t("展开策略名查看阈值、历史值和各项判定。","Expand a driver to see its limits, reference values and individual checks.")+'</span><nav><button id="issues" aria-pressed="'+issuesOnly+'" class="'+(issuesOnly?"active":"")+'">'+t("只看需关注","Needs attention")+'</button></nav></div>'+
+    (cards||'<article class="problem passed">'+t("没有需要关注的结果。","No results need attention.")+'</article>')+
+    '<footer>'+t("指标取自主车。引擎报告过主车碰撞记为 1，未报告记为 0。车速图共用纵轴刻度，完整轨迹见场景回放。变化值为本次减去历史值，缺测用 — 表示。","Metrics describe ego. The collision flag is 1 if the engine reported any collision involving ego, otherwise 0. Speed traces share a common scale. Change is current minus reference. A dash indicates missing data.")+'</footer>';
+  if(sensingGrids.length)renderSensing();
+}
+$("language").onclick=()=>{english=!english;render();};
+$("page").addEventListener("click",event=>{
+  if(event.target.id==="issues"){issuesOnly=!issuesOnly;render();return;}
+  const button=event.target.closest(".toggle");
+  if(!button)return;
+  const key=button.dataset.key, open=!openRows.has(key);
+  if(open)openRows.add(key);else openRows.delete(key);
+  button.setAttribute("aria-expanded",String(open));$("detail-"+key).hidden=!open;
+});
+render();
+</script>
+</body>
+</html>

@@ -31,6 +31,12 @@ def model_state(inputs: tuple[AgentInput, ...]) -> dict[str, object]:
     state: dict[str, object] = {
         "observations": [item.observation.model_dump(mode="json") for item in inputs]
     }
+    if any(item.observation.driving_context is not None for item in inputs):
+        state["observation_units"] = {
+            "speed_delta_mps": "Neighbor speed minus ego speed, in m/s.",
+            "same_lane_offset_m": "Along-lane center offset in meters, positive ahead of ego.",
+            "bumper_gap_m": "Clearance between bumpers on the same lane, in meters.",
+        }
     if any(item.memory is not None or item.skills for item in inputs):
         state["vehicle_contexts"] = [
             {

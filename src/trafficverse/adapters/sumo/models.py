@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from trafficverse.config.models import SumoConfig
+from trafficverse.domain.models.vehicle import VehicleRoadContext
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +18,7 @@ class SumoVehicleSample:
     angle_deg: float
     lane_id: str
     route_id: str
+    road_context: VehicleRoadContext | None = None
 
 
 @dataclass(frozen=True, slots=True)
