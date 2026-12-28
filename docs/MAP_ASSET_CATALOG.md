@@ -22,6 +22,22 @@ SUMO 包从同一 `.net.xml` 即时生成 display-only GeoJSON。
 OpenDRIVE 为权威入口；此外，仓库内 `configs/maps/<package>/*.sumocfg` 支持自动发现为纯二维
 SUMO 运行包，这不扩大 CARLA 同源地图范围。
 
+### OpenDRIVE 导入与运行范围
+
+[English](en/map-import.md)
+
+通过 `POST /api/v1/maps/import` 上传 `.xodr`，使用响应中的 `job_id` 查询
+`GET /api/v1/maps/import/{job_id}`。任务成功后，使用返回的 `map_id` 读取
+`GET /api/v1/maps/{map_id}/network` 和 `GET /api/v1/maps/{map_id}/manifest`。
+上传内容、校验和或路网引用无效时，任务进入 `FAILED`，并返回 `error_code` 和 `errors`。
+任务失败时不会发布地图。停止等待任务不会取消其他用户正在等待的同一任务。
+
+目录中标为 `OpenDRIVE preview` 的地图只用于查看路网。其 `validated: true` 表示
+预览资产已通过校验。清单 1.1 使用 `sumo_version: not-generated` 和
+`sumo_generation_command: not-run` 明确记录未生成 SUMO 的状态。上传接口不执行
+SUMO 路网转换，尝试直接启动这类地图会收到 `MAP_ASSET_INVALID`。运行二维场景请使用
+完整的 `.sumocfg` 场景包，运行 Town04 联合仿真请使用经过同源资产校验的运行包。
+
 ## 2. 支持格式矩阵
 
 | 文件格式 | 主要消费者 | 目录收录 | 直接导入 | 2D/3D 预览 | 说明 |

@@ -2,7 +2,13 @@
 
 [简体中文](index.md) | [English](en/index.md)
 
-SimHarness 是面向交通仿真的智能体 Harness。它使用 SUMO 推进交通，提供车辆观测、批量动作接口和桌面可视化；外部程序可以使用自己的模型或算法控制车辆。
+SimHarness 是面向交通仿真的智能体 Harness。每次二维仿真由 SUMO 或 HighwayEnv 推进，外部程序可以用自己的模型或算法控制车辆。
+
+## 复现实验和比较策略
+
+- [策略实验室](STRATEGY_LAB.md) · [三个可复现场景](LAB_SCENARIOS.md) · [内置驾驶策略](DRIVING_POLICIES.md)
+- [影子评测](SHADOW_EVALUATION.md) · [批量评测与回归检查](BENCHMARK.md)
+- [管理活动实验](ACTIVE_EXPERIMENTS.md) · [从关键时刻定位回放](REPLAY_MOMENTS.md) · [回看历史决策](DECISION_ARCHIVE.md)
 
 ## 按任务阅读
 

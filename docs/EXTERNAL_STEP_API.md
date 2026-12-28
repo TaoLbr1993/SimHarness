@@ -25,6 +25,7 @@
   "expected_sequence": 0,
   "actions": [],
   "radius_m": 100.0,
+  "include_road_context": true,
   "vehicle_ids": ["car_001"],
   "automation_levels": [],
   "all_vehicles": false
@@ -35,11 +36,23 @@
 未选择任何车辆时返回空观测数组，仍会正常推进。选择 ID 不在本帧时不会产生该车观测。
 响应的 `experiment_id`、`sequence`、`simulation_time_ms` 与该步全局帧一致；
 `observations` 中每项含 `ego`、`radius_m` 和 `nearby_vehicles`，后者每项包含 `vehicle` 和 `distance_m`。
-`events` 保留该步事件。距离是 SUMO 平面 XY 坐标的欧氏距离（米），包含边界，不含自身；
-邻车按距离、车辆 ID 排序。这只是范围筛选，不代表可见性、前后关系或换道安全。
-半径必须为有限正数，请求校验失败不会推进。原 `/step` 和 WebSocket 全局帧保持不变。
+`events` 保留该步事件。SUMO 和 HighwayEnv 均按引擎报告的 XY 坐标计算平面距离（米）。观测包含恰好位于半径边界的邻车，按距离、车辆 ID 排序。半径必须为有限正数。
 
 `ego` 和每个邻车的 `vehicle` 都是车辆状态，包含 `vehicle_id`、`position`、`speed_mps`、`acceleration_mps2`、`heading_rad` 和 `lane_id` 等字段。`simulation_time_ms` 是仿真时间，`distance_m` 和 `radius_m` 以米为单位。
+
+### 道路与跟车信息
+
+传入 `include_road_context: true` 可同时获取下表字段。省略该选项时接口返回原有局部观测格式。
+
+| 字段 | 含义 |
+|---|---|
+| `driving_context.road` | 自车所在道路 `road_id`、车道限速 `lane_speed_limit_mps`、沿车道方向量取的车身中心位置 `lane_center_position_m`、车长 `vehicle_length_m`。 |
+| `road.left_lane_id`、`road.right_lane_id` | 沿行驶方向紧邻当前车道的车道 ID。车道不存在或引擎无法确认时为 `null`。换道仍由引擎执行安全约束。 |
+| `road.route_edge_ids`、`road.destination_edge_id` | 引擎提供的路线经过的道路 ID，以及路线终点道路 ID。没有规划路线时为 `null`。 |
+| `driving_context.leader_id`、`driving_context.follower_id` | 在当前观测半径内、同一车道线上，自车前方和后方纵向距离最近的车辆 ID。超出范围、已到下一条道路或缺少纵向位置时不会被选中。 |
+| `nearby_vehicles[].relative` | `speed_delta_mps` 为邻车车速减自车车速。仅当双方处于同一车道且纵向位置可用时，`same_lane_offset_m` 才有值，正值表示在前。双方车长均可用时，`bumper_gap_m` 给出沿车道的保险杠净距，车身重叠时为 0。 |
+
+例如，邻车的 `same_lane_offset_m` 为 18、`bumper_gap_m` 为 13、`speed_delta_mps` 为 −2，表示它的车身中心在前方 18 米，两车净距 13 米，邻车比自车慢 2 米/秒。交叉口另一车道的车辆也可能出现在范围内，其同车道纵向距离和净距均为 `null`。
 
 一个无需第三方 HTTP 库的局部观测示例如下。先通过桌面端创建并开始一个**尚未步进**的外部控制实验，替换实验 ID 和车辆 ID 后运行。示例只发送空动作，方便检查连接；不会控制指定车辆。
 
@@ -58,6 +71,7 @@ for _ in range(10):
         "expected_sequence": sequence,
         "actions": [],
         "radius_m": 100.0,
+        "include_road_context": True,
         "vehicle_ids": [vehicle_id],
     }
     request = Request(

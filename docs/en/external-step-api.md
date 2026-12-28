@@ -22,6 +22,7 @@ Actions are based on the preceding frame; `expected_sequence` must match that fr
   "expected_sequence": 0,
   "actions": [],
   "radius_m": 100.0,
+  "include_road_context": true,
   "vehicle_ids": ["car_001"],
   "automation_levels": [],
   "all_vehicles": false
@@ -32,7 +33,21 @@ Actions are based on the preceding frame; `expected_sequence` must match that fr
 
 The response contains `experiment_id`, `sequence`, `simulation_time_ms`, `radius_m`, `observations`, and `events`. Each observation has `ego`, `radius_m`, and `nearby_vehicles`; each nearby item has a `vehicle` and `distance_m`. Vehicle states include fields such as `vehicle_id`, `position`, `speed_mps`, `acceleration_mps2`, `heading_rad`, and `lane_id`.
 
-Distances use SUMO XY coordinates in meters; the radius is inclusive, excludes the ego vehicle, and must be positive and finite. Neighbors are sorted by distance and vehicle ID. This filter does not model visibility, front/rear relationships, or lane-change safety.
+Both SUMO and HighwayEnv use the XY positions reported by the engine for this distance. The radius must be positive and finite. It includes neighbors exactly on the boundary and excludes the ego vehicle. Neighbors are sorted by distance and vehicle ID.
+
+### Road and car-following context
+
+Set `include_road_context` to `true` to receive the following fields. Omitting the option returns the original local observation format.
+
+| Field | Meaning |
+|---|---|
+| `driving_context.road` | Current `road_id`, posted `lane_speed_limit_mps`, vehicle center position along its lane (`lane_center_position_m`), and `vehicle_length_m`. |
+| `road.left_lane_id`, `road.right_lane_id` | Immediately adjacent lanes in the direction of travel. A missing or unknown lane is `null`. The engine applies its own lane-change constraints. |
+| `road.route_edge_ids`, `road.destination_edge_id` | Ordered road IDs in the route supplied by the engine and its final road ID. Both are `null` when the vehicle has no known route. |
+| `driving_context.leader_id`, `driving_context.follower_id` | The nearest vehicle ahead and behind along the same lane within the observation radius. Vehicles beyond the current lane, outside the radius, or without a known longitudinal position are excluded. |
+| `nearby_vehicles[].relative` | `speed_delta_mps` is neighbor speed minus ego speed. When both longitudinal positions are known on the same lane, `same_lane_offset_m` is their signed center-to-center distance, positive ahead. When both lengths are known, `bumper_gap_m` is the longitudinal clearance, clamped to zero for overlapping vehicles. |
+
+For example, a neighbor with `same_lane_offset_m: 18`, `bumper_gap_m: 13`, and `speed_delta_mps: -2` is 18 m ahead center-to-center, with 13 m of clearance, traveling 2 m/s slower than the ego. A vehicle on a crossing lane can also be within range. Its same-lane offset and clearance are both `null`.
 
 ### Python example
 
@@ -53,6 +68,7 @@ for _ in range(10):
         "expected_sequence": sequence,
         "actions": [],
         "radius_m": 100.0,
+        "include_road_context": True,
         "vehicle_ids": [vehicle_id],
     }
     request = Request(

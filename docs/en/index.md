@@ -2,7 +2,13 @@
 
 [简体中文](../index.md) | English
 
-SimHarness is an agent harness for traffic simulation. It uses SUMO to advance traffic, provides vehicle observations and batch control APIs, and offers a desktop visualization. External programs can control vehicles with their own models or algorithms.
+SimHarness is an agent harness for traffic simulation. Each 2D experiment runs on SUMO or HighwayEnv. External programs can drive vehicles with their own models or algorithms.
+
+## Reproduce a run and compare policies
+
+- [Strategy Lab](strategy-lab.md) · [Three reproducible scenarios](lab-scenarios.md) · [Built-in driving policies](driving-policies.md)
+- [Shadow evaluation](shadow-evaluation.md) · [Benchmarks and regression checks](benchmark.md)
+- [Manage active experiments](active-experiments.md) · [Jump to replay events](replay-moments.md) · [Inspect archived decisions](decision-archive.md)
 
 ## Guides
 

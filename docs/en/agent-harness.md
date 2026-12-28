@@ -18,7 +18,7 @@ Connect to experiment → advance with empty actions for the first observations
 → submit a batch of actions → receive the next observations → repeat
 ```
 
-External stepping waits for each request. Models for different bindings are called sequentially, so inference latency affects wall-clock speed. SUMO determines the actual outcome of each request.
+Each simulation frame waits for one action batch. Groups due on that frame can run concurrently. The manager waits for their results or individual failures, then submits a single step. Inference time affects wall-clock speed.
 
 ## Attach to a desktop experiment
 
@@ -59,6 +59,7 @@ bindings: []
 | `step_delay_s` | Extra wall-clock delay per step; `0` adds no delay | `0` |
 | `request_timeout_s` | Simulation API timeout in seconds | `30` |
 | `observation_radius_m` | Positive XY observation radius in meters | `100` |
+| `max_parallel_groups` | Number of groups that can infer concurrently on the same frame, from 1 to 16 | `1` |
 | `skills_directory` | Custom Skill directory; relative to the config file | Empty, use bundled directory |
 | `bindings` | Agent-to-vehicle assignments | Empty |
 
@@ -73,11 +74,15 @@ bindings:
   - name: driver_a
     wrapper: my_agents:RuleDriver
     vehicle_ids: [car_001, car_002] # Replace with IDs that actually appear
+    observation_radius_m: 60
+    decision_interval_ms: 1000
 ```
 
 A binding can control multiple vehicles. A model is not called for a vehicle before it appears in the frame. If a vehicle matches multiple bindings, the manager reports an error and stops rather than silently assigning ownership.
 
-Each observation has `ego`, `radius_m`, and `nearby_vehicles`. Neighbors are selected by inclusive XY Euclidean distance and sorted by distance and ID. This is not a visibility, front/rear, or lane-change safety model.
+This group observes vehicles within 60 m of each assigned car and acts once per simulated second. An omitted radius inherits the session default. A missing or zero interval selects every frame. The group first acts when a vehicle is present, then on the first frame at or after each scheduled time. Intermediate frames still advance. The manager submits only fresh actions and retains other groups' valid actions if a model call fails. Built-in HTTP models apply a timeout per request. Custom Python controllers must bound their own blocking calls.
+
+Each observation contains `ego`, `radius_m`, `nearby_vehicles` and `driving_context`. Neighbors at the radius boundary are included and sorted by distance and ID. The leader and follower use longitudinal position on the same lane. Speed limits, adjacent lanes and route fields reflect the selected engine's data. [Observation fields](external-step-api.md)
 
 ## Local and remote chat models
 
